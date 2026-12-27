@@ -683,6 +683,7 @@ __host__ __device__ __forceinline__ double2 cadd(double2 a, double2 b) {
 }  // namespace vyv_batch
 
 #include "vyvanse_batched_exx.cuh"
+#include "vyvanse_fast_gemm.cuh"
 
 namespace vyv_batch {
 
@@ -889,6 +890,139 @@ __global__ void k_batched_kinetic(
     } else {
         hpsi[idx] = make_double2(0.0, 0.0);
     }
+}
+
+// Pruned 1D-Z + 2D-XY FFT stick kernels (templated for FP64 double2 & FP32 float2)
+template <typename T2>
+__device__ __forceinline__ T2 vyv_make_c2(double re, double im);
+template <>
+__device__ __forceinline__ double2 vyv_make_c2<double2>(double re, double im) { return make_double2(re, im); }
+template <>
+__device__ __forceinline__ float2 vyv_make_c2<float2>(double re, double im) { return make_float2((float)re, (float)im); }
+
+template <typename T2>
+__global__ void k_batched_scatter_sticks(
+    int n_items, int npwx, int npol, int nxy, int nr3s, int n_sticks, int ld_cols, int col_offset,
+    const int* __restrict__ item_c,
+    const int* __restrict__ item_ib,
+    const int* __restrict__ chunk_b,
+    const int* __restrict__ chunk_k,
+    const int* __restrict__ ngk_all,
+    int nks_stride,
+    const int* __restrict__ igk_idx3d_all,
+    int shared_k_grid,
+    const int* __restrict__ xy_to_stick,
+    const double2* __restrict__ psi,
+    T2* __restrict__ zbuf
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)n_items * npol * npwx;
+    if (tid >= total) return;
+
+    int ig = (int)(tid % npwx);
+    long long rem = tid / npwx;
+    int s = (int)(rem % npol);
+    int it = (int)(rem / npol);
+
+    int c = item_c[it];
+    int ib = item_ib[it];
+    int b = chunk_b[c];
+    int k = chunk_k[c];
+    int bk = b * nks_stride + k;
+    if (ig >= ngk_all[bk]) return;
+
+    int k_slot = shared_k_grid ? k : bk;
+    int idx3d = igk_idx3d_all[(long long)k_slot * npwx + ig];
+    int i3 = idx3d / nxy;
+    int xy = idx3d - i3 * nxy;
+    int st = xy_to_stick[xy];
+    int kdim = npol * npwx;
+    double2 val = psi[((long long)c * ld_cols + (col_offset + ib)) * kdim + s * npwx + ig];
+    zbuf[(long long)(it * npol + s) * ((long long)n_sticks * nr3s) + (long long)st * nr3s + i3] =
+        vyv_make_c2<T2>(val.x, val.y);
+}
+
+template <typename T2>
+__global__ void k_batched_unpack_sticks_to_xy(
+    int nxy, int nr3s, int n_sticks, int n_batch,
+    const int* __restrict__ xy_to_stick,
+    const T2* __restrict__ zbuf,
+    T2* __restrict__ xybuf
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long plane_vol = (long long)nxy * nr3s;
+    long long total = plane_vol * n_batch;
+    if (tid >= total) return;
+    int k = (int)(tid / plane_vol);
+    int rem = (int)(tid - (long long)k * plane_vol);
+    int i3 = rem / nxy;
+    int xy = rem - i3 * nxy;
+    int st = xy_to_stick[xy];
+    xybuf[tid] = (st >= 0) ? zbuf[(long long)k * ((long long)n_sticks * nr3s) + (long long)st * nr3s + i3]
+                           : vyv_make_c2<T2>(0.0, 0.0);
+}
+
+template <typename T2>
+__global__ void k_batched_pack_xy_to_sticks(
+    int nxy, int nr3s, int n_sticks, int n_batch,
+    const int* __restrict__ stick_xy,
+    const T2* __restrict__ xybuf,
+    T2* __restrict__ zbuf
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long z_vol = (long long)n_sticks * nr3s;
+    long long total = z_vol * n_batch;
+    if (tid >= total) return;
+    int k = (int)(tid / z_vol);
+    int rem = (int)(tid - (long long)k * z_vol);
+    int st = rem / nr3s;
+    int i3 = rem - st * nr3s;
+    int xy = stick_xy[st];
+    zbuf[tid] = xybuf[(long long)k * ((long long)nxy * nr3s) + (long long)i3 * nxy + xy];
+}
+
+template <typename T2>
+__global__ void k_batched_gather_sticks_accum(
+    int n_items, int npwx, int npol, int nxy, int nr3s, int n_sticks, int ld_cols, int col_offset,
+    double inv_N,
+    const int* __restrict__ item_c,
+    const int* __restrict__ item_ib,
+    const int* __restrict__ chunk_b,
+    const int* __restrict__ chunk_k,
+    const int* __restrict__ ngk_all,
+    int nks_stride,
+    const int* __restrict__ igk_idx3d_all,
+    int shared_k_grid,
+    const int* __restrict__ xy_to_stick,
+    const T2* __restrict__ zbuf,
+    double2* __restrict__ hpsi
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)n_items * npol * npwx;
+    if (tid >= total) return;
+
+    int ig = (int)(tid % npwx);
+    long long rem = tid / npwx;
+    int s = (int)(rem % npol);
+    int it = (int)(rem / npol);
+
+    int c = item_c[it];
+    int ib = item_ib[it];
+    int b = chunk_b[c];
+    int k = chunk_k[c];
+    int bk = b * nks_stride + k;
+    if (ig >= ngk_all[bk]) return;
+
+    int k_slot = shared_k_grid ? k : bk;
+    int idx3d = igk_idx3d_all[(long long)k_slot * npwx + ig];
+    int i3 = idx3d / nxy;
+    int xy = idx3d - i3 * nxy;
+    int st = xy_to_stick[xy];
+    T2 v = zbuf[(long long)(it * npol + s) * ((long long)n_sticks * nr3s) + (long long)st * nr3s + i3];
+    int kdim = npol * npwx;
+    long long dst = ((long long)c * ld_cols + (col_offset + ib)) * kdim + s * npwx + ig;
+    double2 cur = hpsi[dst];
+    hpsi[dst] = make_double2(cur.x + (double)v.x * inv_N, cur.y + (double)v.y * inv_N);
 }
 
 // Scatter wavefunctions of S_items (c, ib) pairs into batched 3D FFT buffer [S_items * npol, nnr_s]
@@ -1679,6 +1813,8 @@ __global__ void k_batched_scatter_g_to_smooth(
 // 2e. Batched Davidson Kernels (Residuals, Convergence Mask, Preconditioning,
 //     Gram-eigensolve scaling, Hermitian matrix sanitization)
 // ----------------------------------------------------------------------------
+static constexpr double DAV_RESIDUAL_FACTOR = 1.0e-2;
+
 // Compact unconverged W columns per c into contiguous 0..m_c-1 (and count per-c unconverged bands!)
 // Supports BOTH NC (spsi == psi, sdiag_c == nullptr) AND USPP (spsi == S|psi>, sdiag_c == diag(S))!
 __global__ void k_batched_dav_residual_precond_compact(
@@ -1691,13 +1827,15 @@ __global__ void k_batched_dav_residual_precond_compact(
     const int* __restrict__ nocc_b,        // [B]
     const double* __restrict__ ew_c,       // [C * ld_ew]
     int ld_ew,
+    const double* __restrict__ ew_prev_c,  // [C * nbnd] eigenvalues one step earlier, or nullptr
     const double* __restrict__ hdiag_c,    // [C * npol * npwx]
     const double* __restrict__ sdiag_c,    // [C * npol * npwx] or nullptr (NC)
     const double2* __restrict__ spsi,      // [C * ld_cols * kdim] (psi for NC, S*psi for USPP)
     const double2* __restrict__ hpsi,      // [C * ld_cols * kdim]
     double2* __restrict__ w_out,           // [C * nbnd * kdim]
     int* __restrict__ unconv_per_c,        // [C] (zeroed before)
-    int* __restrict__ unconv_cols_c        // [C * nbnd]: packed list of unconverged ib per c
+    int* __restrict__ unconv_cols_c,       // [C * nbnd]: packed list of unconverged ib per c
+    int* __restrict__ conv_mask_c = nullptr // [C * nbnd]: optional sticky conv flag (1=converged, 0=unconv)
 ) {
     int idx_cb = blockIdx.x;
     if (idx_cb >= C * nbnd) return;
@@ -1709,8 +1847,15 @@ __global__ void k_batched_dav_residual_precond_compact(
     int kdim = npol * npwx;
 
     double e_val = ew_c[(long long)c * ld_ew + ib];
-    double thr = ethr_b[b];
-    if (ib >= nocc_b[b]) thr = fmax(100.0 * thr, 1.0e-5);
+    double ethr = ethr_b[b];
+    // ethr bounds the eigenvalue error, about |residual|^2 / (distance to the other states)
+    double thr = DAV_RESIDUAL_FACTOR * ethr;
+    // Bands without charge: loose threshold, and as in QE a settled eigenvalue is enough
+    bool settled = false;
+    if (ib >= nocc_b[b]) {
+        settled = ew_prev_c && fabs(e_val - ew_prev_c[(long long)c * nbnd + ib]) < fmax(5.0 * ethr, 1.0e-5);
+        thr = fmax(100.0 * ethr, 1.0e-5);
+    }
 
     const double2* p_col = spsi + ((long long)c * ld_cols + ib) * kdim;
     const double2* hp_col = hpsi + ((long long)c * ld_cols + ib) * kdim;
@@ -1749,14 +1894,16 @@ __global__ void k_batched_dav_residual_precond_compact(
         double tot_r = 0.0, tot_w = 0.0;
         int nw = (blockDim.x + 31) >> 5;
         for (int w = 0; w < nw; ++w) { tot_r += sm_r[w]; tot_w += sm_w[w]; }
-        if (tot_r < thr || tot_w < 1.0e-30) {
+        if (settled || tot_r < thr || tot_w < 1.0e-30) {
             dst_col_s = -1;
             inv_wnorm_s = 0.0;
+            if (conv_mask_c) conv_mask_c[(long long)c * nbnd + ib] = 1;
         } else {
             int pos = atomicAdd(&unconv_per_c[c], 1);
             unconv_cols_c[(long long)c * nbnd + pos] = ib;
             dst_col_s = pos;
             inv_wnorm_s = rsqrt(tot_w);
+            if (conv_mask_c) conv_mask_c[(long long)c * nbnd + ib] = 0;
         }
     }
     __syncthreads();
@@ -1783,9 +1930,10 @@ __global__ void k_batched_dav_residual_precond_compact(
     }
 }
 
-// Re-normalize columns 0..m_max-1 of W[C, ld_w, kdim] (in Euclidean or S-metric if sw_mat != nullptr)
+// Re-normalize columns 0..m_max-1 of W[C, ld_w, kdim] (in Euclidean or S-metric if sw_mat != nullptr).
+// The columns are sub-blocks of m_one; in each, only the first unconv_per_c[c] are live, the rest are zeroed.
 __global__ void k_batched_renorm_w(
-    int C, int m_max, int ld_w, int kdim,
+    int C, int m_max, int m_one, int ld_w, int kdim,
     const int* __restrict__ unconv_per_c,
     double2* __restrict__ w_mat,
     double2* __restrict__ sw_mat = nullptr
@@ -1796,7 +1944,7 @@ __global__ void k_batched_renorm_w(
     int c = idx_cm / m_max;
     double2* col = w_mat + ((long long)c * ld_w + col_i) * kdim;
     double2* scol = sw_mat ? (sw_mat + ((long long)c * ld_w + col_i) * kdim) : nullptr;
-    if (col_i >= unconv_per_c[c]) {
+    if (col_i % m_one >= unconv_per_c[c]) {
         for (int i = threadIdx.x; i < kdim; i += blockDim.x) {
             col[i] = make_double2(0.0, 0.0);
             if (scol) scol[i] = make_double2(0.0, 0.0);
@@ -1831,6 +1979,554 @@ __global__ void k_batched_renorm_w(
     }
 }
 
+// Conjugate directions P = Q @ pcoef of the unconverged bands: what the previous search block Q
+// (orthonormal) added to their Ritz vectors, per band unconv_cols_c[c][j], scaled to unit norm.
+__global__ void k_batched_dav_pcoef(
+    int C, int nbnd, int n_sub, int m_prev, int m_max,
+    const int* __restrict__ unconv_per_c,
+    const int* __restrict__ unconv_cols_c,  // [C * nbnd]
+    const double2* __restrict__ ritz_vecs,  // [C * n_sub * n_sub], Q rows start at nbnd
+    double2* __restrict__ pcoef             // [C * m_max * m_prev]
+) {
+    int j = blockIdx.x % m_max;
+    int c = blockIdx.x / m_max;
+    if (c >= C) return;
+    bool live = j < unconv_per_c[c];
+    const double2* src = ritz_vecs + ((long long)c * n_sub + (live ? unconv_cols_c[(long long)c * nbnd + j] : 0)) * n_sub + nbnd;
+    double2* dst = pcoef + ((long long)c * m_max + j) * m_prev;
+    double lsum = 0.0;
+    for (int q = threadIdx.x; live && q < m_prev; q += blockDim.x) lsum += src[q].x * src[q].x + src[q].y * src[q].y;
+    for (int off = 16; off > 0; off >>= 1) lsum += __shfl_down_sync(0xffffffff, lsum, off);
+    __shared__ double sm[32];
+    if ((threadIdx.x & 31) == 0) sm[threadIdx.x >> 5] = lsum;
+    __syncthreads();
+    __shared__ double sc;
+    if (threadIdx.x == 0) {
+        double tot = 0.0;
+        for (int w = 0; w < (int)((blockDim.x + 31) >> 5); ++w) tot += sm[w];
+        sc = (tot > 1.0e-200) ? rsqrt(tot) : 0.0;
+    }
+    __syncthreads();
+    for (int q = threadIdx.x; q < m_prev; q += blockDim.x) dst[q] = make_double2(src[q].x * sc, src[q].y * sc);
+}
+
+// Initialize persistent Sc[C, nvecx, nvecx] top-left nbnd x nbnd to Identity
+__global__ void k_batched_sc_init_eye(
+    int C, int nbnd, int nvecx,
+    double2* __restrict__ sc_persist
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)C * nbnd * nbnd;
+    if (tid >= total) return;
+    int i = (int)(tid % nbnd);
+    long long cj = tid / nbnd;
+    int j = (int)(cj % nbnd);
+    int c = (int)(cj / nbnd);
+    sc_persist[((long long)c * nvecx + j) * nvecx + i] = make_double2((i == j) ? 1.0 : 0.0, 0.0);
+}
+
+// Normalize w_dir[C, nbnd, kdim][:, 0:m_blk] directly into psi[C, nvecx, kdim][:, nbase:nbase+m_blk]
+// and record valid_new[C, m_blk] (1 iff live and ||w|| > 1e-14, else 0). Zero kdim GEMMs!
+__global__ void k_batched_renorm_w_to_psi(
+    int C, int m_blk, int ld_w, int ld_psi, int off_psi, int kdim,
+    const int* __restrict__ unconv_per_c,
+    const double2* __restrict__ w_in,
+    double2* __restrict__ psi_out,
+    int* __restrict__ valid_new
+) {
+    int idx_cm = blockIdx.x;
+    if (idx_cm >= C * m_blk) return;
+    int j = idx_cm % m_blk;
+    int c = idx_cm / m_blk;
+    const double2* src = w_in + ((long long)c * ld_w + j) * kdim;
+    double2* dst = psi_out + ((long long)c * ld_psi + (off_psi + j)) * kdim;
+    if (j >= unconv_per_c[c]) {
+        for (int i = threadIdx.x; i < kdim; i += blockDim.x) dst[i] = make_double2(0.0, 0.0);
+        if (threadIdx.x == 0) valid_new[(long long)c * m_blk + j] = 0;
+        return;
+    }
+    double lsum = 0.0;
+    for (int i = threadIdx.x; i < kdim; i += blockDim.x) {
+        double2 v = src[i];
+        lsum += v.x * v.x + v.y * v.y;
+    }
+    for (int off = 16; off > 0; off >>= 1) lsum += __shfl_down_sync(0xffffffff, lsum, off);
+    __shared__ double sm[32];
+    if ((threadIdx.x & 31) == 0) sm[threadIdx.x >> 5] = lsum;
+    __syncthreads();
+    __shared__ double sc;
+    if (threadIdx.x == 0) {
+        double tot = 0.0;
+        int nw = (blockDim.x + 31) >> 5;
+        for (int w = 0; w < nw; ++w) tot += sm[w];
+        if (tot > 1.0e-28) {
+            sc = rsqrt(tot);
+            valid_new[(long long)c * m_blk + j] = 1;
+        } else {
+            sc = 0.0;
+            valid_new[(long long)c * m_blk + j] = 0;
+        }
+    }
+    __syncthreads();
+    for (int i = threadIdx.x; i < kdim; i += blockDim.x) {
+        double2 v = src[i];
+        dst[i] = make_double2(v.x * sc, v.y * sc);
+    }
+}
+
+// Initialize persistent Hc[C, nvecx, nvecx] top-left nbnd x nbnd to diag(ew[0:nbnd])
+__global__ void k_batched_hc_init_diag(
+    int C, int nbnd, int nvecx, int ld_ew,
+    const double* __restrict__ ew_c,
+    double2* __restrict__ hc_persist
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)C * nbnd * nbnd;
+    if (tid >= total) return;
+    int i = (int)(tid % nbnd);
+    long long cj = tid / nbnd;
+    int j = (int)(cj % nbnd);
+    int c = (int)(cj / nbnd);
+    double v = (i == j) ? ew_c[(long long)c * ld_ew + i] : 0.0;
+    hc_persist[((long long)c * nvecx + j) * nvecx + i] = make_double2(v, 0.0);
+}
+
+// Record valid_new[C, m_blk] into valid_all[C, nvecx] at offset nbase
+__global__ void k_batched_set_valid_range(
+    int C, int nbase, int m_blk, int nvecx,
+    const int* __restrict__ valid_new, // nullptr => all 1
+    int* __restrict__ valid_all
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= C * m_blk) return;
+    int j = tid % m_blk;
+    int c = tid / m_blk;
+    valid_all[(long long)c * nvecx + (nbase + j)] = valid_new ? valid_new[(long long)c * m_blk + j] : 1;
+}
+
+// Insert incremental strip hc_strip[C, n_sub, m_blk] into persistent Hermitian matrix
+// (with decoupled diag = invalid_diag_base + invalid_diag_step * col for invalid cols)
+__global__ void k_batched_hc_insert_strip(
+    int C, int nbase, int m_blk, int nvecx,
+    const int* __restrict__ valid_all,     // [C * nvecx] (already updated for 0..n_sub-1)
+    const double2* __restrict__ hc_strip,  // [C * m_blk * n_sub] col-major (n_sub, m_blk)
+    double2* __restrict__ hc_persist,      // [C * nvecx * nvecx] col-major (nvecx, nvecx)
+    double invalid_diag_base = 1.0e4,
+    double invalid_diag_step = 1.0
+) {
+    int n_sub = nbase + m_blk;
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)C * n_sub * m_blk;
+    if (tid >= total) return;
+    int i = (int)(tid % n_sub);
+    long long cj = tid / n_sub;
+    int j = (int)(cj % m_blk);
+    int c = (int)(cj / m_blk);
+    int col = nbase + j;
+    long long hbase = (long long)c * nvecx * nvecx;
+    int vi = valid_all[(long long)c * nvecx + i];
+    int vj = valid_all[(long long)c * nvecx + col];
+
+    if (i < nbase) {
+        double2 v = (vi && vj) ? hc_strip[((long long)c * m_blk + j) * n_sub + i] : make_double2(0.0, 0.0);
+        hc_persist[hbase + (long long)col * nvecx + i] = v;
+        hc_persist[hbase + (long long)i * nvecx + col] = make_double2(v.x, -v.y);
+    } else {
+        int ii = i - nbase;
+        if (ii > j) return;
+        if (!vi || !vj) {
+            if (ii == j) {
+                hc_persist[hbase + (long long)col * nvecx + col] =
+                    make_double2(invalid_diag_base + invalid_diag_step * (double)col, 0.0);
+            } else {
+                hc_persist[hbase + (long long)col * nvecx + i] = make_double2(0.0, 0.0);
+                hc_persist[hbase + (long long)i * nvecx + col] = make_double2(0.0, 0.0);
+            }
+        } else if (ii == j) {
+            double2 v = hc_strip[((long long)c * m_blk + j) * n_sub + i];
+            hc_persist[hbase + (long long)col * nvecx + col] = make_double2(v.x, 0.0);
+        } else {
+            double2 a = hc_strip[((long long)c * m_blk + j) * n_sub + i];
+            double2 b = hc_strip[((long long)c * m_blk + ii) * n_sub + col];
+            double re = 0.5 * (a.x + b.x);
+            double im = 0.5 * (a.y - b.y);
+            hc_persist[hbase + (long long)col * nvecx + i] = make_double2(re, im);
+            hc_persist[hbase + (long long)i * nvecx + col] = make_double2(re, -im);
+        }
+    }
+}
+
+// Pack leading n_sub x n_sub block of hc_persist[C, nvecx, nvecx] into contiguous hc_work[C, n_sub, n_sub]
+__global__ void k_batched_hc_pack(
+    int C, int n_sub, int nvecx,
+    const double2* __restrict__ hc_persist,
+    double2* __restrict__ hc_work
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)C * n_sub * n_sub;
+    if (tid >= total) return;
+    int i = (int)(tid % n_sub);
+    long long cj = tid / n_sub;
+    int j = (int)(cj % n_sub);
+    int c = (int)(cj / n_sub);
+    hc_work[tid] = hc_persist[((long long)c * nvecx + j) * nvecx + i];
+}
+
+// QE-exact non-sticky eigenvalue convergence check for growing-subspace Davidson (kter > 0)
+// Floors effective ethr at 1e-13 * max(1, |ew|) so deep semi-core bands never oscillate at machine eps.
+__global__ void k_batched_dav_check_ew_conv(
+    int C, int nbnd, int nbase,
+    const int* __restrict__ chunk_b,
+    const double* __restrict__ ethr_b,
+    const int* __restrict__ nocc_b,
+    const double* __restrict__ ew_c,       // [C * nbase]
+    const double* __restrict__ ew_prev_c,  // [C * nbnd]
+    int* __restrict__ unconv_per_c,        // [C]
+    int* __restrict__ unconv_cols_c        // [C * nbnd]
+) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= C) return;
+    int b = chunk_b[c];
+    double ethr = ethr_b[b];
+    double empty_ethr = fmax(5.0 * ethr, 1.0e-5);
+    int nocc = nocc_b[b];
+    const double* ew = ew_c + (long long)c * nbase;
+    const double* ewp = ew_prev_c + (long long)c * nbnd;
+    int* ucols = unconv_cols_c + (long long)c * nbnd;
+    int cnt = 0;
+    for (int ib = 0; ib < nbnd; ++ib) {
+        double thr = (ib < nocc) ? ethr : empty_ethr;
+        double thr_eff = fmax(thr, 1.0e-13 * fmax(1.0, fabs(ew[ib])));
+        if (fabs(ew[ib] - ewp[ib]) >= thr_eff) {
+            ucols[cnt++] = ib;
+        }
+    }
+    unconv_per_c[c] = cnt;
+}
+
+// Kahan-Parlett check after CGS pass 1: sets *need_cgs2 = 1 if any live column has ||w||^2 < min_n2
+__global__ void k_batched_check_cgs_norm(
+    int C, int m_blk, int ld_w, int kdim, double min_n2,
+    const int* __restrict__ unconv_per_c,
+    const double2* __restrict__ w_mat,
+    int* __restrict__ need_cgs2
+) {
+    int idx_cm = blockIdx.x;
+    if (idx_cm >= C * m_blk) return;
+    int j = idx_cm % m_blk;
+    int c = idx_cm / m_blk;
+    if (j >= unconv_per_c[c]) return;
+    const double2* col = w_mat + ((long long)c * ld_w + j) * kdim;
+    double lsum = 0.0;
+    for (int i = threadIdx.x; i < kdim; i += blockDim.x) {
+        double2 v = col[i];
+        lsum += v.x * v.x + v.y * v.y;
+    }
+    for (int off = 16; off > 0; off >>= 1) lsum += __shfl_down_sync(0xffffffff, lsum, off);
+    __shared__ double sm[32];
+    if ((threadIdx.x & 31) == 0) sm[threadIdx.x >> 5] = lsum;
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        double tot = 0.0;
+        int nw = (blockDim.x + 31) >> 5;
+        for (int w = 0; w < nw; ++w) tot += sm[w];
+        if (tot < min_n2) atomicOr(need_cgs2, 1);
+    }
+}
+
+// Pack unconverged Ritz eigenvector columns V_uc[C, nbase, m_max] and -ew * V_uc for residual GEMMs
+__global__ void k_batched_dav_pack_v_uc(
+    int C, int nbnd, int nbase, int m_max,
+    const int* __restrict__ unconv_per_c,
+    const int* __restrict__ unconv_cols_c,
+    const double* __restrict__ ew_c,       // [C * nbase]
+    const double2* __restrict__ V_c,       // [C * nbase * nbase]
+    double2* __restrict__ v_uc,            // [C * m_max * nbase]
+    double2* __restrict__ v_uc_neg_e       // [C * m_max * nbase]
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)C * m_max * nbase;
+    if (tid >= total) return;
+    int r = (int)(tid % nbase);
+    long long cj = tid / nbase;
+    int j = (int)(cj % m_max);
+    int c = (int)(cj / m_max);
+    if (j >= unconv_per_c[c]) {
+        v_uc[tid] = make_double2(0.0, 0.0);
+        v_uc_neg_e[tid] = make_double2(0.0, 0.0);
+        return;
+    }
+    int ib = unconv_cols_c[(long long)c * nbnd + j];
+    double e = ew_c[(long long)c * nbase + ib];
+    double2 v = V_c[((long long)c * nbase + ib) * nbase + r];
+    v_uc[tid] = v;
+    v_uc_neg_e[tid] = make_double2(-e * v.x, -e * v.y);
+}
+
+// In-place diagonal preconditioner + normalization on residuals w_mat[C, nbnd, kdim] (first m_max cols)
+__global__ void k_batched_dav_precond_w(
+    int C, int m_max, int nbnd, int npwx, int npol, int ld_w,
+    const int* __restrict__ chunk_b,
+    const int* __restrict__ chunk_k,
+    const int* __restrict__ ngk_all,
+    int nks_stride,
+    const int* __restrict__ unconv_per_c,
+    const int* __restrict__ unconv_cols_c,
+    const double* __restrict__ ew_c,
+    int ld_ew,
+    const double* __restrict__ hdiag_c,
+    const double* __restrict__ sdiag_c,
+    double2* __restrict__ w_mat
+) {
+    int idx_cm = blockIdx.x;
+    if (idx_cm >= C * m_max) return;
+    int j = idx_cm % m_max;
+    int c = idx_cm / m_max;
+    int kdim = npol * npwx;
+    double2* col = w_mat + ((long long)c * ld_w + j) * kdim;
+    if (j >= unconv_per_c[c]) {
+        for (int i = threadIdx.x; i < kdim; i += blockDim.x) col[i] = make_double2(0.0, 0.0);
+        return;
+    }
+    int b = chunk_b[c], k = chunk_k[c];
+    int npw = ngk_all[b * nks_stride + k];
+    int ib = unconv_cols_c[(long long)c * nbnd + j];
+    double e_val = ew_c[(long long)c * ld_ew + ib];
+    const double* hd = hdiag_c + (long long)c * kdim;
+    const double* sd = sdiag_c ? (sdiag_c + (long long)c * kdim) : nullptr;
+
+    double lsum = 0.0;
+    for (int idx = threadIdx.x; idx < kdim; idx += blockDim.x) {
+        int ig = idx % npwx;
+        if (ig < npw) {
+            double2 r = col[idx];
+            double sv = sd ? sd[idx] : 1.0;
+            double x = hd[idx] - e_val * sv;
+            double d = 0.5 * (1.0 + x + sqrt(1.0 + (x - 1.0) * (x - 1.0)));
+            double inv_d = 1.0 / d;
+            double wx = r.x * inv_d, wy = r.y * inv_d;
+            col[idx] = make_double2(wx, wy);
+            lsum += wx * wx + wy * wy;
+        } else {
+            col[idx] = make_double2(0.0, 0.0);
+        }
+    }
+    for (int off = 16; off > 0; off >>= 1) lsum += __shfl_down_sync(0xffffffff, lsum, off);
+    __shared__ double sm[32];
+    if ((threadIdx.x & 31) == 0) sm[threadIdx.x >> 5] = lsum;
+    __syncthreads();
+    __shared__ double sc;
+    if (threadIdx.x == 0) {
+        double tot = 0.0;
+        int nw = (blockDim.x + 31) >> 5;
+        for (int w = 0; w < nw; ++w) tot += sm[w];
+        sc = (tot > 1.0e-30) ? rsqrt(tot) : 0.0;
+    }
+    __syncthreads();
+    for (int idx = threadIdx.x; idx < kdim; idx += blockDim.x) {
+        double2 v = col[idx];
+        col[idx] = make_double2(v.x * sc, v.y * sc);
+    }
+}
+
+// Form preconditioned normalized w_out[C, nbnd, kdim] for selected unconv_cols right after a Ritz refresh
+__global__ void k_batched_dav_refresh_res(
+    int C, int m_max, int nbnd, int npwx, int npol, int ld_cols,
+    const int* __restrict__ chunk_b,
+    const int* __restrict__ chunk_k,
+    const int* __restrict__ ngk_all,
+    int nks_stride,
+    const int* __restrict__ unconv_per_c,
+    const int* __restrict__ unconv_cols_c,
+    const double* __restrict__ ew_c,
+    int ld_ew,
+    const double* __restrict__ hdiag_c,
+    const double* __restrict__ sdiag_c,
+    const double2* __restrict__ spsi,
+    const double2* __restrict__ hpsi,
+    double2* __restrict__ w_out
+) {
+    int idx_cm = blockIdx.x;
+    if (idx_cm >= C * m_max) return;
+    int j = idx_cm % m_max;
+    int c = idx_cm / m_max;
+    int kdim = npol * npwx;
+    double2* col = w_out + ((long long)c * nbnd + j) * kdim;
+    if (j >= unconv_per_c[c]) {
+        for (int i = threadIdx.x; i < kdim; i += blockDim.x) col[i] = make_double2(0.0, 0.0);
+        return;
+    }
+    int b = chunk_b[c], k = chunk_k[c];
+    int npw = ngk_all[b * nks_stride + k];
+    int ib = unconv_cols_c[(long long)c * nbnd + j];
+    double e_val = ew_c[(long long)c * ld_ew + ib];
+    const double2* p_col = spsi + ((long long)c * ld_cols + ib) * kdim;
+    const double2* hp_col = hpsi + ((long long)c * ld_cols + ib) * kdim;
+    const double* hd = hdiag_c + (long long)c * kdim;
+    const double* sd = sdiag_c ? (sdiag_c + (long long)c * kdim) : nullptr;
+
+    double lsum = 0.0;
+    for (int idx = threadIdx.x; idx < kdim; idx += blockDim.x) {
+        int ig = idx % npwx;
+        if (ig < npw) {
+            double2 pv = p_col[idx], hv = hp_col[idx];
+            double rx = hv.x - e_val * pv.x, ry = hv.y - e_val * pv.y;
+            double sv = sd ? sd[idx] : 1.0;
+            double x = hd[idx] - e_val * sv;
+            double d = 0.5 * (1.0 + x + sqrt(1.0 + (x - 1.0) * (x - 1.0)));
+            double inv_d = 1.0 / d;
+            double wx = rx * inv_d, wy = ry * inv_d;
+            col[idx] = make_double2(wx, wy);
+            lsum += wx * wx + wy * wy;
+        } else {
+            col[idx] = make_double2(0.0, 0.0);
+        }
+    }
+    for (int off = 16; off > 0; off >>= 1) lsum += __shfl_down_sync(0xffffffff, lsum, off);
+    __shared__ double sm[32];
+    if ((threadIdx.x & 31) == 0) sm[threadIdx.x >> 5] = lsum;
+    __syncthreads();
+    __shared__ double sc;
+    if (threadIdx.x == 0) {
+        double tot = 0.0;
+        int nw = (blockDim.x + 31) >> 5;
+        for (int w = 0; w < nw; ++w) tot += sm[w];
+        sc = (tot > 1.0e-30) ? rsqrt(tot) : 0.0;
+    }
+    __syncthreads();
+    for (int idx = threadIdx.x; idx < kdim; idx += blockDim.x) {
+        double2 v = col[idx];
+        col[idx] = make_double2(v.x * sc, v.y * sc);
+    }
+}
+
+// Hermitize Gram matrix G[C, m, m] and set padded inactive cols (j >= unconv_per_c[c]) to identity for Cholesky
+__global__ void k_batched_sanitize_gram_chol(
+    int C, int m,
+    const int* __restrict__ unconv_per_c,
+    double2* __restrict__ G
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)C * m * m;
+    if (tid >= total) return;
+    int i = (int)(tid % m);
+    long long cj = tid / m;
+    int j = (int)(cj % m);
+    int c = (int)(cj / m);
+    if (i > j) return;
+    int uc = unconv_per_c[c];
+    long long base = (long long)c * m * m;
+    if (i >= uc || j >= uc) {
+        if (i == j) G[base + (long long)i * m + i] = make_double2(1.0, 0.0);
+        else {
+            G[base + (long long)j * m + i] = make_double2(0.0, 0.0);
+            G[base + (long long)i * m + j] = make_double2(0.0, 0.0);
+        }
+    } else if (i == j) {
+        double2 v = G[base + (long long)i * m + i];
+        G[base + (long long)i * m + i] = make_double2(v.x, 0.0);
+    } else {
+        double2 a = G[base + (long long)j * m + i];
+        double2 b = G[base + (long long)i * m + j];
+        double re = 0.5 * (a.x + b.x);
+        double im = 0.5 * (a.y - b.y);
+        G[base + (long long)j * m + i] = make_double2(re, im);
+        G[base + (long long)i * m + j] = make_double2(re, -im);
+    }
+}
+
+// Check Cholesky status (info == 0) and conditioning (min diag(R) > min_r) across all C
+__global__ void k_batched_check_chol(
+    int C, int m, double min_r,
+    const int* __restrict__ info_d,
+    const double2* __restrict__ R_d,
+    int* __restrict__ ok_flag
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= C * m) return;
+    int j = tid % m;
+    int c = tid / m;
+    if (j == 0 && info_d[c] != 0) atomicAnd(ok_flag, 0);
+    double rjj = R_d[((long long)c * m + j) * m + j].x;
+    if (!(rjj > min_r)) atomicAnd(ok_flag, 0);
+}
+
+// Set valid_new[c, j] = (j < unconv_per_c[c]) ? 1 : 0
+__global__ void k_batched_set_valid_from_uc(
+    int C, int m,
+    const int* __restrict__ unconv_per_c,
+    int* __restrict__ valid_new
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= C * m) return;
+    int j = tid % m;
+    int c = tid / m;
+    valid_new[tid] = (j < unconv_per_c[c]) ? 1 : 0;
+}
+
+__global__ void k_batched_check_chol_f32(
+    int C, int m, float min_r,
+    const int* __restrict__ info_d,
+    const float2* __restrict__ R_d,
+    int* __restrict__ ok_flag
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= C * m) return;
+    int j = tid % m;
+    int c = tid / m;
+    if (j == 0 && info_d[c] != 0) atomicAnd(ok_flag, 0);
+    float rjj = R_d[((long long)c * m + j) * m + j].x;
+    if (!(rjj > min_r)) atomicAnd(ok_flag, 0);
+}
+
+// Move growing-subspace active slot src_c -> dst_c during eviction compaction
+__global__ void k_batched_move_chunk_slots_grow(
+    int n_mv, long long mv_n,
+    const int* __restrict__ src_list, const int* __restrict__ dst_list,
+    int nbnd, int nbase, int kdim, int nvecx, int npwx, int nkb, int ld_ew, int move_v, int move_w,
+    double2* __restrict__ psi, double2* __restrict__ hpsi, double2* __restrict__ spsi,
+    double2* __restrict__ w_dir, double2* __restrict__ xi_c,
+    double2* __restrict__ hc_persist, double2* __restrict__ sc_persist, double2* __restrict__ hc_work,
+    int* __restrict__ valid_all, int* __restrict__ unconv_cols, int* __restrict__ conv_mask,
+    double* __restrict__ hdiag, double* __restrict__ sdiag,
+    double2* __restrict__ vkb_c, double* __restrict__ ew_c, double* __restrict__ ew_prev_c
+) {
+    long long gid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (gid >= n_mv * mv_n) return;
+    long long src_c = src_list[gid / mv_n], dst_c = dst_list[gid / mv_n], tid = gid % mv_n;
+    if (tid < (long long)nbase * kdim) {
+        long long d = dst_c * nvecx * kdim + tid, s = src_c * nvecx * kdim + tid;
+        psi[d] = psi[s];
+        hpsi[d] = hpsi[s];
+        if (spsi) spsi[d] = spsi[s];
+    }
+    if (tid < (long long)nbnd * kdim) {
+        long long dn = dst_c * nbnd * kdim + tid, sn = src_c * nbnd * kdim + tid;
+        if (move_w) w_dir[dn] = w_dir[sn];
+        if (xi_c) xi_c[dn] = xi_c[sn];
+    }
+    if (tid < (long long)nbase * nvecx) {
+        hc_persist[dst_c * nvecx * nvecx + tid] = hc_persist[src_c * nvecx * nvecx + tid];
+        if (sc_persist) sc_persist[dst_c * nvecx * nvecx + tid] = sc_persist[src_c * nvecx * nvecx + tid];
+    }
+    if (move_v && tid < (long long)nbase * nbnd) {
+        hc_work[dst_c * nbase * nbase + tid] = hc_work[src_c * nbase * nbase + tid];
+    }
+    if (tid < nbase) valid_all[dst_c * nvecx + tid] = valid_all[src_c * nvecx + tid];
+    if (tid < nbnd) {
+        unconv_cols[dst_c * nbnd + tid] = unconv_cols[src_c * nbnd + tid];
+        conv_mask[dst_c * nbnd + tid] = conv_mask[src_c * nbnd + tid];
+        ew_prev_c[dst_c * nbnd + tid] = ew_prev_c[src_c * nbnd + tid];
+    }
+    if (tid < kdim) {
+        hdiag[dst_c * kdim + tid] = hdiag[src_c * kdim + tid];
+        if (sdiag) sdiag[dst_c * kdim + tid] = sdiag[src_c * kdim + tid];
+    }
+    long long vkb_n = (long long)nkb * npwx;
+    if (vkb_c && tid < vkb_n) vkb_c[dst_c * vkb_n + tid] = vkb_c[src_c * vkb_n + tid];
+    if (tid < ld_ew) ew_c[dst_c * ld_ew + tid] = ew_c[src_c * ld_ew + tid];
+}
+
 // Copy single active slot src_c -> dst_c across psi, hpsi, spsi, xi_c, hdiag, sdiag, vkb, ew
 __global__ void k_batched_move_chunk_slots(
     int n_mv, long long mv_n,              // mv_n = max(nbnd * kdim, nkb * npwx) elements per move
@@ -1862,13 +2558,14 @@ __global__ void k_batched_move_chunk_slots(
     if (tid < ld_ew) ew_c[dst_c * ld_ew + tid] = ew_c[src_c * ld_ew + tid];
 }
 
-// Scale eigenvectors U of Gram matrix G = W^H W by 1/sqrt(lambda) (zeroing lambda < 1e-12)
-// and record valid_mask[c, j] = (lambda >= 1e-12)
+// Scale eigenvectors U of Gram matrix G = W^H W by 1/sqrt(lambda) (zeroing lambda <= lam_keep)
+// and record valid_mask[c, j] = (lambda > lam_keep)
 __global__ void k_batched_gram_invsqrt(
     int C, int m,
     const double* __restrict__ evals, // [C * m]
     double2* __restrict__ U,          // [C * m * m] (col-major per c)
-    int* __restrict__ valid_mask      // [C * m]
+    int* __restrict__ valid_mask,     // [C * m]
+    double lam_keep = 1.0e-12
 ) {
     long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     long long total = (long long)C * m * m;
@@ -1880,10 +2577,47 @@ __global__ void k_batched_gram_invsqrt(
     int c = (int)(cj / m);
 
     double lam = evals[(long long)c * m + col];
-    double scale = (lam > 1.0e-12) ? rsqrt(lam) : 0.0;
-    if (row == 0) valid_mask[(long long)c * m + col] = (lam > 1.0e-12) ? 1 : 0;
+    double scale = (lam > lam_keep) ? rsqrt(lam) : 0.0;
+    if (row == 0) valid_mask[(long long)c * m + col] = (lam > lam_keep) ? 1 : 0;
     double2 u = U[tid];
     U[tid] = make_double2(u.x * scale, u.y * scale);
+}
+
+// Hermitize Hc[C, n, n] and decouple any column with valid_mask_all[c*n+j]==0 (+1e4 + j on diag)
+__global__ void k_batched_sanitize_hc_all(
+    int C, int n,
+    const int* __restrict__ valid_mask_all,
+    double2* __restrict__ Hc
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)C * n * n;
+    if (tid >= total) return;
+    int i = (int)(tid % n);
+    long long cj = tid / n;
+    int j = (int)(cj % n);
+    int c = (int)(cj / n);
+    if (i > j) return;
+    int vi = valid_mask_all ? valid_mask_all[(long long)c * n + i] : 1;
+    int vj = valid_mask_all ? valid_mask_all[(long long)c * n + j] : 1;
+    long long base = (long long)c * n * n;
+    if (!vi || !vj) {
+        if (i == j) {
+            Hc[base + (long long)i * n + i] = make_double2(1.0e4 + (double)i, 0.0);
+        } else {
+            Hc[base + (long long)j * n + i] = make_double2(0.0, 0.0);
+            Hc[base + (long long)i * n + j] = make_double2(0.0, 0.0);
+        }
+    } else if (i == j) {
+        double2 v = Hc[base + (long long)i * n + i];
+        Hc[base + (long long)i * n + i] = make_double2(v.x, 0.0);
+    } else {
+        double2 a = Hc[base + (long long)j * n + i];
+        double2 b = Hc[base + (long long)i * n + j];
+        double re = 0.5 * (a.x + b.x);
+        double im = 0.5 * (a.y - b.y);
+        Hc[base + (long long)j * n + i] = make_double2(re, im);
+        Hc[base + (long long)i * n + j] = make_double2(re, -im);
+    }
 }
 
 // Hermitize Hc[C, n, n] and set invalid/dummy basis columns (j >= nbnd with valid_mask==0)
@@ -1927,6 +2661,12 @@ __global__ void k_batched_sanitize_hc(
         Hc[base + (long long)j * n + i] = make_double2(re, im);
         Hc[base + (long long)i * n + j] = make_double2(re, -im);
     }
+}
+
+// ew_prev[c, 0:nbnd] = ew[c, 0:nbnd]
+__global__ void k_batched_save_ew(int C, int nbnd, int ld_ew, const double* __restrict__ ew_c, double* __restrict__ ew_prev_c) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid < C * nbnd) ew_prev_c[tid] = ew_c[(long long)(tid / nbnd) * ld_ew + tid % nbnd];
 }
 
 // Copy [C, m, kdim] between strided layouts (ld_src -> ld_dst)
@@ -2033,6 +2773,60 @@ __global__ void k_batched_accum_rho(
         } else {
             int is = isk_all[b * nks_stride + k];
             // QE nspin=2 convention: rho(:,0) = rho_up + rho_dn, rho(:,1) = rho_up - rho_dn
+            atomicAdd(&rb[0 * nnr_s + ir], val);
+            atomicAdd(&rb[1 * nnr_s + ir], (is == 0) ? val : -val);
+        }
+    }
+}
+
+__global__ void k_batched_accum_rho_f32(
+    int n_items, int nnr_s, int nspin, int npol, int domag, int nks_stride, int nbnd,
+    const int* __restrict__ item_b,
+    const int* __restrict__ item_k,
+    const int* __restrict__ item_ib,
+    const int* __restrict__ isk_all,
+    const double* __restrict__ wg_all,
+    const double* __restrict__ omega_b,
+    const float2* __restrict__ fft_buf,
+    double* __restrict__ rho_r_out
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)n_items * nnr_s;
+    if (tid >= total) return;
+
+    int ir = (int)(tid % nnr_s);
+    int it = (int)(tid / nnr_s);
+    int b = item_b[it];
+    int k = item_k[it];
+    int ib = item_ib[it];
+    double w = wg_all[((long long)b * nks_stride + k) * nbnd + ib] / omega_b[b];
+    if (fabs(w) < 1e-18) return;
+
+    if (npol == 2) {
+        float2 p0 = fft_buf[(long long)(it * 2 + 0) * nnr_s + ir];
+        float2 p1 = fft_buf[(long long)(it * 2 + 1) * nnr_s + ir];
+        double p0x = (double)p0.x, p0y = (double)p0.y, p1x = (double)p1.x, p1y = (double)p1.y;
+        double n0 = p0x * p0x + p0y * p0y;
+        double n1 = p1x * p1x + p1y * p1y;
+        double* rb = rho_r_out + (long long)b * nspin * nnr_s;
+        atomicAdd(&rb[0 * nnr_s + ir], w * (n0 + n1));
+        if (domag) {
+            double mx = 2.0 * (p0x * p1x + p0y * p1y);
+            double my = 2.0 * (p0x * p1y - p0y * p1x);
+            double mz = n0 - n1;
+            atomicAdd(&rb[1 * nnr_s + ir], w * mx);
+            atomicAdd(&rb[2 * nnr_s + ir], w * my);
+            atomicAdd(&rb[3 * nnr_s + ir], w * mz);
+        }
+    } else {
+        float2 p = fft_buf[(long long)it * nnr_s + ir];
+        double px = (double)p.x, py = (double)p.y;
+        double val = w * (px * px + py * py);
+        double* rb = rho_r_out + (long long)b * nspin * nnr_s;
+        if (nspin == 1) {
+            atomicAdd(&rb[ir], val);
+        } else {
+            int is = isk_all[b * nks_stride + k];
             atomicAdd(&rb[0 * nnr_s + ir], val);
             atomicAdd(&rb[1 * nnr_s + ir], (is == 0) ? val : -val);
         }
@@ -2907,35 +3701,47 @@ __global__ void k_batched_energy_and_mag_integrals(
 }
 
 // ----------------------------------------------------------------------------
-// 2j. Batched Kerker-Preconditioned Broyden Density Mixing across [B, nspin, ngm]
+// 2j. Batched density mixing across [B, nspin, ngm]: the scheme of qe_mix_rho_blt_gpu in
+//     patches/qe_gpu_accel.cu without its Stoner branch. On the smooth G-sphere: Broyden over a
+//     long scale-factored FP32 history, then a Kerker-damped step on the charge and a larger
+//     undamped step on the magnetization. Beyond the smooth sphere: plain linear mixing.
 // ----------------------------------------------------------------------------
+static constexpr int MIX_MAX_HIST = 24;
+static constexpr double MIX_KERKER_Q0_SQ = 2.25;
+
+// Padded G-vectors of a mixed-lattice bucket carry g_idx3d_s = -1
+__device__ __forceinline__ bool mix_smooth_g(int b, int ig, int ngms, const int* g_idx3d_s, int gst_s) {
+    return ig < ngms && g_idx3d_s[(long long)b * gst_s + ig] >= 0;
+}
+
 __global__ void k_batched_dr2_and_residual(
-    int B, int ngm, int nspin, int gstart,
+    int B, int ngm, int ngms, int nspin, int gstart,
     const int* __restrict__ active_b,
     const double* __restrict__ omega_b,
     const double* __restrict__ tpiba2_b,
     const double* __restrict__ gg,
+    const int* __restrict__ g_idx3d_s,
     const double2* __restrict__ rho_in_g,   // [B * nspin * ngm]
     const double2* __restrict__ rho_out_g,  // [B * nspin * ngm]
     double2* __restrict__ fcur_g,           // [B * nspin * ngm] = rho_out - rho_in
-    double* __restrict__ dr2_b,  // [B] (zeroed before)
-    int gst = 0                             // per-slot stride of the G tables (0: one lattice shared by all b)
+    double* __restrict__ dr2_b,             // [B] (zeroed before)
+    int gst, int gst_s                      // per-slot strides of the G tables (0: one lattice shared by all b)
 ) {
     int b = blockIdx.y;
     if (b >= B || !active_b[b]) return;
     int ig = blockIdx.x * blockDim.x + threadIdx.x;
     double lsum = 0.0;
     if (ig < ngm) {
+        bool smooth = mix_smooth_g(b, ig, ngms, g_idx3d_s, gst_s);
         double fac_c = (ig >= gstart - 1) ? (E2 * FPI / (tpiba2_b[b] * gg[(long long)b * gst + ig])) : 0.0;
-        double fac_m = E2 * FPI / (TPI * TPI);  // exact QE rho_ddot: e2*fpi / tpi^2
+        double fac_m = E2 * FPI / (TPI * TPI);
         for (int is = 0; is < nspin; ++is) {
             long long idx = ((long long)b * nspin + is) * ngm + ig;
             double2 ri = rho_in_g[idx];
             double2 ro = rho_out_g[idx];
             double dx = ro.x - ri.x, dy = ro.y - ri.y;
             fcur_g[idx] = make_double2(dx, dy);
-            double w = (is == 0) ? fac_c : fac_m;
-            lsum += w * (dx * dx + dy * dy);
+            if (smooth) lsum += ((is == 0) ? fac_c : fac_m) * (dx * dx + dy * dy);
         }
     }
     for (int off = 16; off > 0; off >>= 1) lsum += __shfl_down_sync(0xffffffff, lsum, off);
@@ -2944,144 +3750,183 @@ __global__ void k_batched_dr2_and_residual(
     }
 }
 
-// Compute Broyden Gram matrix B_mat[b, i, j] = <df_i, df_j>_W and rhs[b, i] = <df_i, fcur>_W
-__global__ void k_batched_broyden_dots(
-    int B, int ngm, int nspin, int gstart, int max_hist,
-    const int* __restrict__ active_b,
-    const int* __restrict__ hist_len_b,     // [B]
-    const double* __restrict__ tpiba2_b,
-    const double* __restrict__ gg,
-    const double2* __restrict__ df_hist,    // [B * max_hist * nspin * ngm]
-    const double2* __restrict__ fcur_g,     // [B * nspin * ngm]
-    double* __restrict__ beta_mat,          // [B * max_hist * max_hist] (zeroed before)
-    double* __restrict__ rhs_vec,  // [B * max_hist] (zeroed before)
-    int gst = 0                             // per-slot stride of the G tables (0: one lattice shared by all b)
-) {
-    int b = blockIdx.y;
-    if (b >= B || !active_b[b]) return;
-    int nh = hist_len_b[b];
-    if (nh <= 0) return;
-
-    int ig = blockIdx.x * blockDim.x + threadIdx.x;
-    long long stride = (long long)nspin * ngm;
-    const double2* df_b = df_hist + (long long)b * max_hist * stride;
-    const double2* fc_b = fcur_g + (long long)b * stride;
-
-    double w_c = 0.0, w_m = 0.0;
-    if (ig < ngm) {
-        // QE metric weight: 1/(gg*tpiba2) for charge (G>0), 1/tpiba2 for mag
-        w_c = (ig >= gstart - 1) ? (1.0 / (tpiba2_b[b] * gg[(long long)b * gst + ig])) : 0.0;
-        w_m = 1.0 / (TPI * TPI);
-    }
-
-    for (int i = 0; i < nh; ++i) {
-        double r_dot = 0.0;
-        if (ig < ngm) {
-            for (int is = 0; is < nspin; ++is) {
-                double w = (is == 0) ? w_c : w_m;
-                double2 a = df_b[(long long)i * stride + (long long)is * ngm + ig];
-                double2 c = fc_b[(long long)is * ngm + ig];
-                r_dot += w * (a.x * c.x + a.y * c.y);
-            }
-        }
-        for (int off = 16; off > 0; off >>= 1) r_dot += __shfl_down_sync(0xffffffff, r_dot, off);
-        if ((threadIdx.x & 31) == 0 && r_dot != 0.0) {
-            atomicAdd(&rhs_vec[b * max_hist + i], r_dot);
-        }
-        for (int j = i; j < nh; ++j) {
-            double ij_dot = 0.0;
-            if (ig < ngm) {
-                for (int is = 0; is < nspin; ++is) {
-                    double w = (is == 0) ? w_c : w_m;
-                    double2 a = df_b[(long long)i * stride + (long long)is * ngm + ig];
-                    double2 d = df_b[(long long)j * stride + (long long)is * ngm + ig];
-                    ij_dot += w * (a.x * d.x + a.y * d.y);
-                }
-            }
-            for (int off = 16; off > 0; off >>= 1) ij_dot += __shfl_down_sync(0xffffffff, ij_dot, off);
-            if ((threadIdx.x & 31) == 0 && ij_dot != 0.0) {
-                atomicAdd(&beta_mat[(b * max_hist + i) * max_hist + j], ij_dot);
-            }
-        }
-    }
-}
-
-// Apply Broyden update + shift history ring buffer in ONE fused batched kernel across [B, nspin, ngm]
-__global__ void k_batched_broyden_update(
-    int B, int ngm, int nspin, int gstart, int max_hist,
-    const int* __restrict__ active_b,
-    const int* __restrict__ hist_len_b,     // [B]
-    const int* __restrict__ write_slot_b,   // [B]: ring slot to store new (df, dv) (or -1 on iter 0)
-    const double* __restrict__ beta_mix_b,  // [B]
-    const double* __restrict__ gamma_b,     // [B * max_hist] (Broyden weights)
-    const double2* __restrict__ fcur_g,     // [B * nspin * ngm]
-    double2* __restrict__ fprev_g,          // [B * nspin * ngm]
-    double2* __restrict__ rprev_g,          // [B * nspin * ngm]
-    double2* __restrict__ df_hist,          // [B * max_hist * nspin * ngm]
-    double2* __restrict__ dv_hist,          // [B * max_hist * nspin * ngm]
-    double2* __restrict__ rho_in_g          // [B * nspin * ngm] (updated in place)
-) {
-    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
-    long long stride = (long long)nspin * ngm;
-    long long total = (long long)B * stride;
-    if (tid >= total) return;
-
-    int pos = (int)(tid % stride);
-    int b = (int)(tid / stride);
-    if (!active_b[b]) return;
-
-    int nh = hist_len_b[b];
-    double alpha = beta_mix_b[b];
-
-    double2 rin = rho_in_g[tid];
-    double2 fcur = fcur_g[tid];
-    double2* df_b = df_hist + (long long)b * max_hist * stride;
-    double2* dv_b = dv_hist + (long long)b * max_hist * stride;
-
-    // Save df = fcur - fprev, dv = rin - rprev into wslot?
-    // Wait: we already pushed (df, dv) BEFORE computing dots! So here just apply update & record prev!
-    double2 r_bar = rin;
-    double2 f_bar = fcur;
-    for (int i = 0; i < nh; ++i) {
-        double g = gamma_b[b * max_hist + i];
-        double2 dvi = dv_b[(long long)i * stride + pos];
-        double2 dfi = df_b[(long long)i * stride + pos];
-        r_bar.x -= g * dvi.x; r_bar.y -= g * dvi.y;
-        f_bar.x -= g * dfi.x; f_bar.y -= g * dfi.y;
-    }
-
-    fprev_g[tid] = fcur;
-    rprev_g[tid] = rin;
-    rho_in_g[tid] = make_double2(r_bar.x + alpha * f_bar.x, r_bar.y + alpha * f_bar.y);
-}
-
-// Push (df = fcur - fprev, dv = rin - rprev) into history slot wslot[b]
-__global__ void k_batched_broyden_push_hist(
-    int B, int ngm, int nspin, int max_hist,
-    const int* __restrict__ active_b,
-    const int* __restrict__ write_slot_b,   // [B]: >=0 if we should push
+// Largest component of the new secant pair (df = fcur - fprev, dv = rin - rprev) of every pushing slot
+__global__ void k_batched_mix_secant_max(
+    int B, int ngm, int ngms, int nspin,
+    const int* __restrict__ write_slot_b,   // [B]: history slot to fill, or -1
     const double2* __restrict__ rho_in_g,
     const double2* __restrict__ rprev_g,
     const double2* __restrict__ fcur_g,
     const double2* __restrict__ fprev_g,
-    double2* __restrict__ df_hist,
-    double2* __restrict__ dv_hist
+    double* __restrict__ max_b              // [B * 2] (zeroed before): max|df|, max|dv|
+) {
+    int b = blockIdx.y;
+    if (b >= B || write_slot_b[b] < 0) return;
+    int ig = blockIdx.x * blockDim.x + threadIdx.x;
+    double lf = 0.0, lv = 0.0;
+    if (ig < ngms) {
+        for (int is = 0; is < nspin; ++is) {
+            long long idx = ((long long)b * nspin + is) * ngm + ig;
+            lf = fmax(lf, fmax(fabs(fcur_g[idx].x - fprev_g[idx].x), fabs(fcur_g[idx].y - fprev_g[idx].y)));
+            lv = fmax(lv, fmax(fabs(rho_in_g[idx].x - rprev_g[idx].x), fabs(rho_in_g[idx].y - rprev_g[idx].y)));
+        }
+    }
+    for (int off = 16; off > 0; off >>= 1) {
+        lf = fmax(lf, __shfl_down_sync(0xffffffff, lf, off));
+        lv = fmax(lv, __shfl_down_sync(0xffffffff, lv, off));
+    }
+    // Non-negative doubles order like their bit patterns
+    if ((threadIdx.x & 31) == 0) {
+        atomicMax((unsigned long long*)&max_b[2 * b], (unsigned long long)__double_as_longlong(lf));
+        atomicMax((unsigned long long*)&max_b[2 * b + 1], (unsigned long long)__double_as_longlong(lv));
+    }
+}
+
+// Store the new secant pair as FP32 in units of its largest component
+__global__ void k_batched_mix_push_hist(
+    int B, int ngm, int ngms, int nspin, int max_hist,
+    const int* __restrict__ write_slot_b,
+    const double* __restrict__ max_b,       // [B * 2]
+    const double2* __restrict__ rho_in_g,
+    const double2* __restrict__ rprev_g,
+    const double2* __restrict__ fcur_g,
+    const double2* __restrict__ fprev_g,
+    float2* __restrict__ df_hist,           // [B * max_hist * nspin * ngms]
+    float2* __restrict__ dv_hist,           // [B * max_hist * nspin * ngms]
+    double* __restrict__ scale_hist         // [B * max_hist * 2]: units of df, dv
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long stride = (long long)nspin * ngms;
+    if (tid >= (long long)B * stride) return;
+    int pos = (int)(tid % stride);
+    int b = (int)(tid / stride);
+    int ws = write_slot_b[b];
+    if (ws < 0) return;
+    double sf = max_b[2 * b], sv = max_b[2 * b + 1];
+    if (pos == 0) {
+        scale_hist[((long long)b * max_hist + ws) * 2] = sf;
+        scale_hist[((long long)b * max_hist + ws) * 2 + 1] = sv;
+    }
+    double inv_f = (sf > 1.0e-30) ? (1.0 / sf) : 0.0;
+    double inv_v = (sv > 1.0e-30) ? (1.0 / sv) : 0.0;
+    long long src = ((long long)b * nspin + pos / ngms) * ngm + pos % ngms;
+    long long dst = ((long long)b * max_hist + ws) * stride + pos;
+    df_hist[dst] = make_float2((float)((fcur_g[src].x - fprev_g[src].x) * inv_f),
+                               (float)((fcur_g[src].y - fprev_g[src].y) * inv_f));
+    dv_hist[dst] = make_float2((float)((rho_in_g[src].x - rprev_g[src].x) * inv_v),
+                               (float)((rho_in_g[src].y - rprev_g[src].y) * inv_v));
+}
+
+// Broyden Gram row i: beta_mat[b, i, j >= i] = <df_i, df_j>_W and rhs[b, i] = <df_i, fcur>_W
+__global__ void k_batched_mix_dots(
+    int B, int ngm, int ngms, int nspin, int gstart, int max_hist,
+    const int* __restrict__ active_b,
+    const int* __restrict__ hist_len_b,     // [B]
+    const double* __restrict__ tpiba2_b,
+    const double* __restrict__ gg,
+    const int* __restrict__ g_idx3d_s,
+    const double* __restrict__ scale_hist,  // [B * max_hist * 2]
+    const float2* __restrict__ df_hist,     // [B * max_hist * nspin * ngms]
+    const double2* __restrict__ fcur_g,     // [B * nspin * ngm]
+    double* __restrict__ beta_mat,          // [B * max_hist * max_hist] (zeroed before)
+    double* __restrict__ rhs_vec,           // [B * max_hist] (zeroed before)
+    int gst, int gst_s
+) {
+    int i = blockIdx.y, b = blockIdx.z;
+    if (!active_b[b]) return;
+    int nh = hist_len_b[b];
+    if (i >= nh) return;
+
+    long long stride = (long long)nspin * ngms;
+    const float2* df_b = df_hist + (long long)b * max_hist * stride;
+    const double* sc_b = scale_hist + (long long)b * max_hist * 2;
+    double lgram[MIX_MAX_HIST];
+    for (int j = i; j < nh; ++j) lgram[j] = 0.0;
+    double lrhs = 0.0;
+    for (int ig = blockIdx.x * blockDim.x + threadIdx.x; ig < ngms; ig += gridDim.x * blockDim.x) {
+        if (!mix_smooth_g(b, ig, ngms, g_idx3d_s, gst_s)) continue;
+        double w_c = (ig >= gstart - 1) ? (1.0 / (tpiba2_b[b] * gg[(long long)b * gst + ig])) : 0.0;
+        for (int is = (w_c == 0.0) ? 1 : 0; is < nspin; ++is) {
+            double w = (is == 0) ? w_c : (1.0 / (TPI * TPI));
+            long long off = (long long)is * ngms + ig;
+            float2 a = df_b[(long long)i * stride + off];
+            double ax = w * sc_b[2 * i] * a.x, ay = w * sc_b[2 * i] * a.y;
+            double2 c = fcur_g[((long long)b * nspin + is) * ngm + ig];
+            lrhs += ax * c.x + ay * c.y;
+            for (int j = i; j < nh; ++j) {
+                float2 d = df_b[(long long)j * stride + off];
+                lgram[j] += sc_b[2 * j] * (ax * d.x + ay * d.y);
+            }
+        }
+    }
+    for (int off = 16; off > 0; off >>= 1) lrhs += __shfl_down_sync(0xffffffff, lrhs, off);
+    if ((threadIdx.x & 31) == 0 && lrhs != 0.0) atomicAdd(&rhs_vec[b * max_hist + i], lrhs);
+    for (int j = i; j < nh; ++j) {
+        double v = lgram[j];
+        for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xffffffff, v, off);
+        if ((threadIdx.x & 31) == 0 && v != 0.0) atomicAdd(&beta_mat[(b * max_hist + i) * max_hist + j], v);
+    }
+}
+
+// New rho_in = v_opt + gain * f_opt on the smooth sphere, plain linear mixing beyond it
+__global__ void k_batched_mix_update(
+    int B, int ngm, int ngms, int nspin, int gstart, int max_hist,
+    const int* __restrict__ active_b,
+    const int* __restrict__ hist_len_b,     // [B]
+    const double* __restrict__ beta_mix_b,  // [B]
+    const double* __restrict__ gamma_b,     // [B * max_hist] (Broyden weights)
+    const double* __restrict__ tpiba2_b,
+    const double* __restrict__ gg,
+    const int* __restrict__ g_idx3d_s,
+    const double* __restrict__ scale_hist,  // [B * max_hist * 2]
+    const float2* __restrict__ df_hist,     // [B * max_hist * nspin * ngms]
+    const float2* __restrict__ dv_hist,     // [B * max_hist * nspin * ngms]
+    const double2* __restrict__ fcur_g,     // [B * nspin * ngm]
+    double2* __restrict__ fprev_g,          // [B * nspin * ngm]
+    double2* __restrict__ rprev_g,          // [B * nspin * ngm]
+    double2* __restrict__ rho_in_g,         // [B * nspin * ngm] (updated in place)
+    int gst, int gst_s
 ) {
     long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     long long stride = (long long)nspin * ngm;
-    long long total = (long long)B * stride;
-    if (tid >= total) return;
-
-    int pos = (int)(tid % stride);
+    if (tid >= (long long)B * stride) return;
     int b = (int)(tid / stride);
     if (!active_b[b]) return;
-    int ws = write_slot_b[b];
-    if (ws < 0) return;
+    int is = (int)(tid % stride) / ngm;
+    int ig = (int)(tid % stride) % ngm;
 
-    double2 df = make_double2(fcur_g[tid].x - fprev_g[tid].x, fcur_g[tid].y - fprev_g[tid].y);
-    double2 dv = make_double2(rho_in_g[tid].x - rprev_g[tid].x, rho_in_g[tid].y - rprev_g[tid].y);
-    df_hist[((long long)b * max_hist + ws) * stride + pos] = df;
-    dv_hist[((long long)b * max_hist + ws) * stride + pos] = dv;
+    double alpha = beta_mix_b[b];
+    double2 v = rho_in_g[tid];
+    double2 f = fcur_g[tid];
+    fprev_g[tid] = f;
+    rprev_g[tid] = v;
+    if (!mix_smooth_g(b, ig, ngms, g_idx3d_s, gst_s)) {
+        rho_in_g[tid] = make_double2(v.x + alpha * f.x, v.y + alpha * f.y);
+        return;
+    }
+
+    long long stride_s = (long long)nspin * ngms;
+    long long hoff = (long long)b * max_hist * stride_s + (long long)is * ngms + ig;
+    int nh = hist_len_b[b];
+    for (int i = 0; i < nh; ++i) {
+        double g = gamma_b[b * max_hist + i];
+        double gf = g * scale_hist[((long long)b * max_hist + i) * 2];
+        double gv = g * scale_hist[((long long)b * max_hist + i) * 2 + 1];
+        float2 dfi = df_hist[hoff + (long long)i * stride_s];
+        float2 dvi = dv_hist[hoff + (long long)i * stride_s];
+        v.x -= gv * dvi.x; v.y -= gv * dvi.y;
+        f.x -= gf * dfi.x; f.y -= gf * dfi.y;
+    }
+
+    double gain = fmin(1.0, 5.0 * alpha);
+    if (is == 0) {
+        gain = fmin(0.70, 3.5 * alpha);
+        if (ig >= gstart - 1) {
+            double g2 = gg[(long long)b * gst + ig] * tpiba2_b[b];
+            gain *= g2 / (g2 + MIX_KERKER_Q0_SQ);
+        }
+    }
+    rho_in_g[tid] = make_double2(v.x + gain * f.x, v.y + gain * f.y);
 }
 
 // ----------------------------------------------------------------------------
@@ -3387,6 +4232,56 @@ static double compute_ewald_host(
     return 0.5 * E2 * (ewaldg + ewaldr);
 }
 
+// Pseudo-inverse solve of the symmetric Broyden system (upper triangle of A, leading dimension ld)
+// by Jacobi diagonalization: near-dependent history directions are dropped instead of amplified
+static void solve_sym_pinv(int n, int ld, const double* A_upper, const double* rhs, double* x_out) {
+    double A[MIX_MAX_HIST * MIX_MAX_HIST], V[MIX_MAX_HIST * MIX_MAX_HIST];
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            A[i * n + j] = (j >= i) ? A_upper[i * ld + j] : A_upper[j * ld + i];
+            V[i * n + j] = (i == j) ? 1.0 : 0.0;
+        }
+    }
+    for (int sweep = 0; sweep < 50; ++sweep) {
+        double off_max = 0.0;
+        for (int p = 0; p < n; ++p) {
+            for (int q = p + 1; q < n; ++q) {
+                double apq = A[p * n + q];
+                off_max = fmax(off_max, fabs(apq));
+                if (fabs(apq) < 1.0e-30) continue;
+                double app = A[p * n + p], aqq = A[q * n + q];
+                double tau = (aqq - app) / (2.0 * apq);
+                double t = (tau >= 0.0) ? (1.0 / (tau + sqrt(1.0 + tau * tau))) : (-1.0 / (-tau + sqrt(1.0 + tau * tau)));
+                double c = 1.0 / sqrt(1.0 + t * t), s = t * c;
+                A[p * n + p] = app - t * apq;
+                A[q * n + q] = aqq + t * apq;
+                A[p * n + q] = 0.0; A[q * n + p] = 0.0;
+                for (int r = 0; r < n; ++r) {
+                    if (r != p && r != q) {
+                        double arp = A[r * n + p], arq = A[r * n + q];
+                        A[r * n + p] = A[p * n + r] = c * arp - s * arq;
+                        A[r * n + q] = A[q * n + r] = s * arp + c * arq;
+                    }
+                    double vrp = V[r * n + p], vrq = V[r * n + q];
+                    V[r * n + p] = c * vrp - s * vrq;
+                    V[r * n + q] = s * vrp + c * vrq;
+                }
+            }
+        }
+        if (off_max < 1.0e-15) break;
+    }
+    double max_ev = 0.0;
+    for (int k = 0; k < n; ++k) max_ev = fmax(max_ev, fabs(A[k * n + k]));
+    for (int i = 0; i < n; ++i) x_out[i] = 0.0;
+    for (int k = 0; k < n; ++k) {
+        double ev = A[k * n + k];
+        if (fabs(ev) <= 1.0e-13 * max_ev) continue;
+        double dot = 0.0;
+        for (int i = 0; i < n; ++i) dot += V[i * n + k] * rhs[i];
+        for (int i = 0; i < n; ++i) x_out[i] += V[i * n + k] * dot / ev;
+    }
+}
+
 // Small nh x nh Gaussian elimination with partial pivoting (nh <= 8) for Broyden weights
 static void solve_small_broyden(int nh, int ld, const double* B_sym, const double* rhs, double* gamma_out) {
     double A[16][16];
@@ -3481,10 +4376,17 @@ struct BatchedGPUEngine {
     cusolverDnHandle_t cusolver = nullptr;
     syevjInfo_t syevj_params = nullptr;
     cusolverDnParams_t syev_params = nullptr;
-    static constexpr int N_SOLVER_STREAMS = 8;  // DFPT generalized eigensolves
+    static constexpr int N_SOLVER_STREAMS = 8;  // Multi-stream Zheevd/Zpotrf/Ztrsm/DFPT
     cudaStream_t solver_streams[N_SOLVER_STREAMS] = {};
     cusolverDnHandle_t solver_handles[N_SOLVER_STREAMS] = {};
+    cublasHandle_t solver_cublas[N_SOLVER_STREAMS] = {};
+    cudaEvent_t ev_solver_start = nullptr;
+    cudaEvent_t ev_solver_done[N_SOLVER_STREAMS] = {};
     GpuBuf d_solver_work[N_SOLVER_STREAMS];
+    std::unordered_map<int, int> zheevd_lwork_cache;
+    std::unordered_map<int, int> cheevd_lwork_cache;
+    std::unordered_map<int, int> zpotrf_lwork_cache;
+    std::unordered_map<int, int> cpotrf_lwork_cache;
     std::vector<char> syev_host_work;
 
     // Cached 3D cuFFT plans keyed by (nr1, nr2, nr3, batch, use_fp32)
@@ -3501,6 +4403,17 @@ struct BatchedGPUEngine {
         }
     };
     std::unordered_map<PlanKey, cufftHandle, PlanHash> fft_plans;
+
+    // Cached 1D-Z and 2D-XY pruned cuFFT plans sharing external work areas (zero VRAM bloat!)
+    struct Plan12Entry {
+        cufftHandle plan = 0;
+        size_t work_size = 0;
+        void* bound_work = nullptr;
+        cudaStream_t bound_stream = nullptr;
+    };
+    std::unordered_map<PlanKey, Plan12Entry, PlanHash> fft_plans_1z;
+    std::unordered_map<PlanKey, Plan12Entry, PlanHash> fft_plans_2xy;
+    GpuBuf d_cufft_work_z, d_cufft_work_xy, d_zstick_buf, d_xy_to_stick, d_stick_xy;
     GpuBuf d_tmpl_evc;
 
     static int quant_pow2(int x, int cap) {
@@ -3527,15 +4440,19 @@ struct BatchedGPUEngine {
     GpuBuf d_exx_rhoc, d_exx_vc, d_exx_xocc, d_exx_fock, d_exx_mexx, d_exx_ew;
     GpuBuf d_exx_pb, d_exx_pk, d_exx_pi, d_exx_pikq, d_exx_pm, d_exx_pqslot;
     GpuBuf d_exx_becpsi, d_exx_becxx, d_exx_deexx, d_exx_qgm_q;
+    GpuBuf d_exx_q_aug, d_exx_c_aug, d_exx_aug_g, d_exx_y_aug, d_exx_fac_g;
+    GpuBuf d_exx_aat, d_exx_aih, d_exx_ajh, d_exx_aof, d_exx_atom_aofs, d_exx_kbat, d_exx_kbih;
     // Davidson chunk workspaces
     GpuBuf d_psi, d_hpsi, d_spsi, d_w_dir, d_sw_dir, d_hw_dir, d_vkb_c, d_hdiag_c, d_sdiag_c, d_becp, d_ps;
-    GpuBuf d_hc, d_vc, d_gram, d_ew, d_dav_info, d_dav_work, d_conv_flag, d_valid_mask, d_tot_unconv;
+    GpuBuf d_hc, d_vc, d_sc_persist, d_sc_work, d_gram, d_ew, d_gram_ew, d_dav_info, d_dav_work, d_conv_flag, d_conv_mask, d_valid_mask, d_valid_all, d_chol_ok, d_tot_unconv, d_ew_prev;
+    GpuBuf d_oz_ea, d_oz_eb, d_oz_qa, d_oz_qb, d_oz_c;
+    GpuBuf d_eig_f32, d_eig_s_f32, d_ew_f32, d_loew_tmp, d_loew_mask;
     GpuBuf d_evict, d_chunk_b, d_chunk_k, d_item_c, d_item_ib, d_item_b, d_item_k;
     // FFT & XC & Mixing workspaces
     GpuBuf d_fft_buf, d_vh_fft, d_rhoaux, d_grad_fft, d_v1_gga, d_div_fft;
     GpuBuf d_ehart, d_etxc, d_deband, d_descf, d_mag_out;
     GpuBuf d_fcur, d_fprev, d_rprev, d_df_hist, d_dv_hist;
-    GpuBuf d_dr2, d_hist_len, d_wslot, d_beta_mix, d_bmat, d_brhs, d_bgamma;
+    GpuBuf d_dr2, d_hist_len, d_wslot, d_beta_mix, d_bmat, d_brhs, d_bgamma, d_scale_hist, d_secant_max;
     // Perturbation buffers
     GpuBuf d_igtongl, d_nlcc, d_vloc_at, d_rhocg_at, d_tmpl_rho_r, d_angles;
 
@@ -3544,14 +4461,18 @@ struct BatchedGPUEngine {
         CUBLAS_CHECK_VOID(cublasCreate(&cublas));
         CUSOLVER_CHECK_VOID(cusolverDnCreate(&cusolver));
         CUSOLVER_CHECK_VOID(cusolverDnCreateSyevjInfo(&syevj_params));
-        CUSOLVER_CHECK_VOID(cusolverDnXsyevjSetTolerance(syevj_params, 1.0e-11));
+        CUSOLVER_CHECK_VOID(cusolverDnXsyevjSetTolerance(syevj_params, 1.0e-14));
         CUSOLVER_CHECK_VOID(cusolverDnXsyevjSetMaxSweeps(syevj_params, 40));
         CUSOLVER_CHECK_VOID(cusolverDnXsyevjSetSortEig(syevj_params, 1));
         CUSOLVER_CHECK_VOID(cusolverDnCreateParams(&syev_params));
+        CUDA_CHECK_VOID(cudaEventCreateWithFlags(&ev_solver_start, cudaEventDisableTiming));
         for (int s = 0; s < N_SOLVER_STREAMS; ++s) {
             CUDA_CHECK_VOID(cudaStreamCreateWithFlags(&solver_streams[s], cudaStreamNonBlocking));
+            CUDA_CHECK_VOID(cudaEventCreateWithFlags(&ev_solver_done[s], cudaEventDisableTiming));
             CUSOLVER_CHECK_VOID(cusolverDnCreate(&solver_handles[s]));
             CUSOLVER_CHECK_VOID(cusolverDnSetStream(solver_handles[s], solver_streams[s]));
+            CUBLAS_CHECK_VOID(cublasCreate(&solver_cublas[s]));
+            CUBLAS_CHECK_VOID(cublasSetStream(solver_cublas[s], solver_streams[s]));
         }
     }
 
@@ -3559,10 +4480,17 @@ struct BatchedGPUEngine {
         cudaSetDevice(gpu_id);
         for (auto& kv : fft_plans) cufftDestroy(kv.second);
         fft_plans.clear();
+        for (auto& kv : fft_plans_1z) cufftDestroy(kv.second.plan);
+        fft_plans_1z.clear();
+        for (auto& kv : fft_plans_2xy) cufftDestroy(kv.second.plan);
+        fft_plans_2xy.clear();
         for (int s = 0; s < N_SOLVER_STREAMS; ++s) {
+            if (solver_cublas[s]) cublasDestroy(solver_cublas[s]);
             if (solver_handles[s]) cusolverDnDestroy(solver_handles[s]);
+            if (ev_solver_done[s]) cudaEventDestroy(ev_solver_done[s]);
             if (solver_streams[s]) cudaStreamDestroy(solver_streams[s]);
         }
+        if (ev_solver_start) cudaEventDestroy(ev_solver_start);
         if (syev_params) cusolverDnDestroyParams(syev_params);
         if (syevj_params) cusolverDnDestroySyevjInfo(syevj_params);
         if (cusolver) cusolverDnDestroy(cusolver);
@@ -3582,9 +4510,231 @@ struct BatchedGPUEngine {
         return plan;
     }
 
+    cufftHandle get_plan1d_z(int nr3, int batch, int use_fp32, cudaStream_t stream = 0) {
+        PlanKey key{1, 0, nr3, batch, use_fp32};
+        auto it = fft_plans_1z.find(key);
+        if (it != fft_plans_1z.end()) {
+            auto& e = it->second;
+            if (e.work_size > 0) {
+                void* w = d_cufft_work_z.ensure(e.work_size);
+                if (e.bound_work != w) { CUFFT_CHECK_VOID(cufftSetWorkArea(e.plan, w)); e.bound_work = w; }
+            }
+            if (e.bound_stream != stream) { CUFFT_CHECK_VOID(cufftSetStream(e.plan, stream)); e.bound_stream = stream; }
+            return e.plan;
+        }
+        cufftHandle plan = 0;
+        CUFFT_CHECK_VOID(cufftCreate(&plan));
+        CUFFT_CHECK_VOID(cufftSetAutoAllocation(plan, 0));
+        CUFFT_CHECK_VOID(cufftSetStream(plan, stream));
+        int n[1] = {nr3};
+        size_t wsz = 0;
+        CUFFT_CHECK_VOID(cufftMakePlanMany(plan, 1, n, n, 1, nr3, n, 1, nr3,
+                                           use_fp32 ? CUFFT_C2C : CUFFT_Z2Z, batch, &wsz));
+        void* w = nullptr;
+        if (wsz > 0) { w = d_cufft_work_z.ensure(wsz); CUFFT_CHECK_VOID(cufftSetWorkArea(plan, w)); }
+        fft_plans_1z[key] = {plan, wsz, w, stream};
+        return plan;
+    }
+
+    cufftHandle get_plan2d_xy(int nr1, int nr2, int batch, int use_fp32, cudaStream_t stream = 0) {
+        PlanKey key{nr1, nr2, 2, batch, use_fp32};
+        auto it = fft_plans_2xy.find(key);
+        if (it != fft_plans_2xy.end()) {
+            auto& e = it->second;
+            if (e.work_size > 0) {
+                void* w = d_cufft_work_xy.ensure(e.work_size);
+                if (e.bound_work != w) { CUFFT_CHECK_VOID(cufftSetWorkArea(e.plan, w)); e.bound_work = w; }
+            }
+            if (e.bound_stream != stream) { CUFFT_CHECK_VOID(cufftSetStream(e.plan, stream)); e.bound_stream = stream; }
+            return e.plan;
+        }
+        cufftHandle plan = 0;
+        CUFFT_CHECK_VOID(cufftCreate(&plan));
+        CUFFT_CHECK_VOID(cufftSetAutoAllocation(plan, 0));
+        CUFFT_CHECK_VOID(cufftSetStream(plan, stream));
+        int n[2] = {nr2, nr1};
+        int dist = nr1 * nr2;
+        size_t wsz = 0;
+        CUFFT_CHECK_VOID(cufftMakePlanMany(plan, 2, n, n, 1, dist, n, 1, dist,
+                                           use_fp32 ? CUFFT_C2C : CUFFT_Z2Z, batch, &wsz));
+        void* w = nullptr;
+        if (wsz > 0) { w = d_cufft_work_xy.ensure(wsz); CUFFT_CHECK_VOID(cufftSetWorkArea(plan, w)); }
+        fft_plans_2xy[key] = {plan, wsz, w, stream};
+        return plan;
+    }
+
+    // Ozaki-II INT8 CRT single complex GEMM: C(M,N) = alpha * A(K,M)^H * B(K,N) + beta * C
+    void ozaki_crt_cn_one(
+        int M, int N, int K, double alpha_re, double beta_re,
+        const double2* A, int lda, const double2* B, int ldb,
+        double2* C, int ldc, int cfg,
+        cublasHandle_t bh = nullptr, cudaStream_t st = 0
+    ) {
+        if (!bh) bh = cublas;
+        vyv_ensure_ozaki_tables();
+        int S = H_OZ_S_CFG[cfg];
+        double M_hi = g_vyv_oz_M_hi[cfg], M_lo = g_vyv_oz_M_lo[cfg], hlog = g_vyv_oz_hlog[cfg];
+        int* d_ea = (int*)d_oz_ea.ensure((size_t)M * sizeof(int));
+        int* d_eb = (int*)d_oz_eb.ensure((size_t)N * sizeof(int));
+        k_vyv_oz_col_exp<<<M, 256, 0, st>>>(K, M, lda, 1, A, hlog, d_ea);
+        k_vyv_oz_col_exp<<<N, 256, 0, st>>>(K, N, ldb, 0, B, hlog, d_eb);
+
+        const size_t budget_ab = 260ULL * 1024ULL * 1024ULL;
+        size_t per_k = (size_t)3 * (size_t)S * (size_t)(M + N);
+        int Kt_max = (int)(budget_ab / std::max(per_k, (size_t)1));
+        Kt_max = (Kt_max / 32) * 32;
+        if (Kt_max < 2048) Kt_max = 2048;
+        if (Kt_max > 16384) Kt_max = 16384;
+        if (Kt_max > ((K + 31) / 32) * 32) Kt_max = ((K + 31) / 32) * 32;
+
+        int8_t* d_qa = (int8_t*)d_oz_qa.ensure((size_t)3 * S * (size_t)M * (size_t)Kt_max);
+        int8_t* d_qb = (int8_t*)d_oz_qb.ensure((size_t)3 * S * (size_t)N * (size_t)Kt_max);
+        int32_t* d_c = (int32_t*)d_oz_c.ensure((size_t)3 * S * (size_t)M * (size_t)N * sizeof(int32_t));
+        int32_t i1 = 1, i0 = 0;
+
+        for (int k0 = 0; k0 < K; k0 += Kt_max) {
+            int kt = std::min(Kt_max, K - k0);
+            int ktp = ((kt + 31) / 32) * 32;
+            dim3 gA(((ktp >> 2) + 255) / 256, M);
+            dim3 gB(((ktp >> 2) + 255) / 256, N);
+            k_vyv_oz_quant_col_vec4<<<gA, 256, 0, st>>>(k0, kt, ktp, M, lda, 1, S, A, d_ea, (int32_t*)d_qa);
+            k_vyv_oz_quant_col_vec4<<<gB, 256, 0, st>>>(k0, kt, ktp, N, ldb, 0, S, B, d_eb, (int32_t*)d_qb);
+            int32_t b_i = (k0 == 0) ? i0 : i1;
+            CUBLAS_CHECK_VOID(cublasGemmStridedBatchedEx(
+                bh, CUBLAS_OP_T, CUBLAS_OP_N, M, N, ktp,
+                &i1,
+                d_qa, CUDA_R_8I, ktp, (long long)M * ktp,
+                d_qb, CUDA_R_8I, ktp, (long long)N * ktp,
+                &b_i,
+                d_c, CUDA_R_32I, M, (long long)M * N,
+                3 * S, CUBLAS_COMPUTE_32I, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+        }
+        k_vyv_oz_crt_out<<<(int)(((long long)M * N + 255) / 256), 256, 0, st>>>(
+            M, N, ldc, cfg, S, M_hi, M_lo, alpha_re, beta_re, d_ea, d_eb, d_c, C);
+    }
+
+    // 1-Pass Scaled 1/2-Split FP16 single complex GEMM: C(M,N) = alpha * A(M,K) * B(K,N) + beta * C
+    void split_fp16_nn_one(
+        int M, int N, int K, double alpha_re, double beta_re,
+        const double2* A, int lda, const double2* B, int ldb,
+        double2* C, int ldc, int ns,
+        cublasHandle_t bh = nullptr, cudaStream_t st = 0
+    ) {
+        if (!bh) bh = cublas;
+        int* d_ea = (int*)d_oz_ea.ensure((size_t)M * sizeof(int));
+        int* d_eb = (int*)d_oz_eb.ensure((size_t)N * sizeof(int));
+        k_vyv_sp16_row_exp<<<(M + 255) / 256, 256, 0, st>>>(M, K, lda, A, d_ea);
+        k_vyv_sp16_col_exp<<<N, 256, 0, st>>>(K, N, ldb, B, d_eb);
+
+        __half* dBh = (__half*)d_oz_qb.ensure((size_t)3 * ns * (size_t)K * (size_t)N * sizeof(__half));
+        k_vyv_sp16_split_B<<<(int)(((long long)K * N + 255) / 256), 256, 0, st>>>(K, N, ldb, ns, B, d_eb, dBh);
+
+        const size_t budget_ac = 320ULL * 1024ULL * 1024ULL;
+        size_t per_m = (size_t)3 * (size_t)ns * (size_t)K * sizeof(__half) + (size_t)3 * (size_t)N * sizeof(float);
+        int Mt_max = (int)(budget_ac / std::max(per_m, (size_t)1));
+        Mt_max = (Mt_max / 256) * 256;
+        if (Mt_max < 1024) Mt_max = 1024;
+        if (Mt_max > M) Mt_max = M;
+
+        __half* dAh = (__half*)d_oz_qa.ensure((size_t)3 * ns * (size_t)Mt_max * (size_t)K * sizeof(__half));
+        float* dC32 = (float*)d_oz_c.ensure((size_t)3 * (size_t)Mt_max * (size_t)N * sizeof(float));
+        const float f1 = 1.0f, f0 = 0.0f, f_inv1024 = 1.0f / 1024.0f;
+
+        for (int m0 = 0; m0 < M; m0 += Mt_max) {
+            int mt = std::min(Mt_max, M - m0);
+            long long totA = (long long)mt * K;
+            k_vyv_sp16_split_A_tile<<<(int)((totA + 255) / 256), 256, 0, st>>>(m0, mt, K, lda, ns, A, d_ea, dAh);
+            CUBLAS_CHECK_VOID(cublasGemmStridedBatchedEx(
+                bh, CUBLAS_OP_N, CUBLAS_OP_N, mt, N, K, &f1,
+                dAh, CUDA_R_16F, mt, (long long)ns * mt * K,
+                dBh, CUDA_R_16F, K, (long long)ns * K * N,
+                &f0, dC32, CUDA_R_32F, mt, (long long)mt * N,
+                3, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+            if (ns >= 2) {
+                CUBLAS_CHECK_VOID(cublasGemmStridedBatchedEx(
+                    bh, CUBLAS_OP_N, CUBLAS_OP_N, mt, N, K, &f_inv1024,
+                    dAh, CUDA_R_16F, mt, (long long)ns * mt * K,
+                    dBh + (long long)K * N, CUDA_R_16F, K, (long long)ns * K * N,
+                    &f1, dC32, CUDA_R_32F, mt, (long long)mt * N,
+                    3, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+                CUBLAS_CHECK_VOID(cublasGemmStridedBatchedEx(
+                    bh, CUBLAS_OP_N, CUBLAS_OP_N, mt, N, K, &f_inv1024,
+                    dAh + (long long)mt * K, CUDA_R_16F, mt, (long long)ns * mt * K,
+                    dBh, CUDA_R_16F, K, (long long)ns * K * N,
+                    &f1, dC32, CUDA_R_32F, mt, (long long)mt * N,
+                    3, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+            }
+            k_vyv_sp16_unscale_out<<<(int)(((long long)mt * N + 255) / 256), 256, 0, st>>>(
+                m0, mt, N, ldc, alpha_re, beta_re, d_ea, d_eb, dC32, C);
+        }
+    }
+
+    // Fast batched complex GEMM:
+    //   oz_mode: 0=exact FP64 (cublasZgemm3m on large shapes),
+    //            3=1-split FP16 (NN), 4=2-split FP16 (NN, 1.4e-6),
+    //            5=Ozaki-II INT8 CRT S=8 (CN, 1e-8), 6=Ozaki-II INT8 CRT S=10 (CN, 5e-11)
+    void batched_zgemm(
+        cublasOperation_t opA, cublasOperation_t opB,
+        int M, int N, int K,
+        const cuDoubleComplex* alpha,
+        const cuDoubleComplex* A, int lda, long long strideA,
+        const cuDoubleComplex* B, int ldb, long long strideB,
+        const cuDoubleComplex* beta,
+        cuDoubleComplex* C, int ldc, long long strideC,
+        int batchCount,
+        int oz_mode = 0,
+        cublasHandle_t bh = nullptr,
+        cudaStream_t st = 0
+    ) {
+        if (batchCount <= 0 || M <= 0 || N <= 0 || K <= 0) return;
+        if (!bh) bh = cublas;
+        if (batchCount <= 8 && alpha->y == 0.0 && beta->y == 0.0) {
+            if ((oz_mode == 5 || oz_mode == 6) && opA == CUBLAS_OP_C && opB == CUBLAS_OP_N &&
+                M >= 256 && N >= 256 && (long long)M * N >= 262144LL && K >= 32768 && K <= 131072) {
+                int cfg = (oz_mode == 5) ? 0 : 1;
+                for (int c = 0; c < batchCount; ++c) {
+                    ozaki_crt_cn_one(
+                        M, N, K, alpha->x, beta->x,
+                        (const double2*)(A + (size_t)c * strideA), lda,
+                        (const double2*)(B + (size_t)c * strideB), ldb,
+                        (double2*)(C + (size_t)c * strideC), ldc, cfg, bh, st);
+                }
+                return;
+            }
+            if ((oz_mode == 3 || oz_mode == 4) && opA == CUBLAS_OP_N && opB == CUBLAS_OP_N &&
+                M >= 48000 && N >= 256 && K >= 512) {
+                int ns = (oz_mode == 3) ? 1 : 2;
+                for (int c = 0; c < batchCount; ++c) {
+                    split_fp16_nn_one(
+                        M, N, K, alpha->x, beta->x,
+                        (const double2*)(A + (size_t)c * strideA), lda,
+                        (const double2*)(B + (size_t)c * strideB), ldb,
+                        (double2*)(C + (size_t)c * strideC), ldc, ns, bh, st);
+                }
+                return;
+            }
+        }
+        double ops = (double)M * (double)N * (double)K;
+        if ((batchCount == 1 && ops >= 1.0e8) || (batchCount <= 8 && ops >= 4.0e8)) {
+            for (int c = 0; c < batchCount; ++c) {
+                CUBLAS_CHECK_VOID(cublasZgemm3m(
+                    bh, opA, opB, M, N, K, alpha,
+                    A + (size_t)c * strideA, lda,
+                    B + (size_t)c * strideB, ldb,
+                    beta,
+                    C + (size_t)c * strideC, ldc));
+            }
+            return;
+        }
+        CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
+            bh, opA, opB, M, N, K, alpha,
+            A, lda, strideA, B, ldb, strideB, beta, C, ldc, strideC, batchCount));
+    }
+
     // Batched Hermitian eigensolve: solves C_batch matrices A[c] (n x n, col-major, lower) in-place.
-    // Jacobi wins for small n; the batched tridiagonal solver wins (and is more accurate) beyond.
-    void batched_zheev(int C, int n, double2* A_d, double* ew_d) {
+    // Jacobi wins for small n (<48); multi-stream Cheevd (early SCF, n>1400) / DMMA Zheevd wins for
+    // large n & small C; batched tridiagonal solver wins for large batch counts of medium matrices.
+    void batched_zheev(int C, int n, double2* A_d, double* ew_d, int use_fp32 = 0) {
         if (C <= 0 || n <= 0) return;
         int* info_d = (int*)d_dav_info.ensure((size_t)C * sizeof(int));
         auto* A = (cuDoubleComplex*)A_d;
@@ -3597,6 +4747,82 @@ struct BatchedGPUEngine {
             CUSOLVER_CHECK_VOID(cusolverDnZheevjBatched(
                 cusolver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
                 n, A, n, ew_d, work_d, lwork, info_d, syevj_params, C));
+            return;
+        }
+        if (use_fp32 && n > 1400 && C <= 6) {
+            auto* Af = (cuFloatComplex*)d_eig_f32.ensure((size_t)C * n * n * sizeof(cuFloatComplex));
+            auto* ewf = (float*)d_ew_f32.ensure((size_t)C * n * sizeof(float));
+            long long tot = (long long)C * n * n;
+            k_vyv_cast_z2c<<<(int)((tot + 255) / 256), 256>>>(tot, A_d, (float2*)Af);
+            int lwork = 0;
+            auto it = cheevd_lwork_cache.find(n);
+            if (it != cheevd_lwork_cache.end()) {
+                lwork = it->second;
+            } else {
+                CUSOLVER_CHECK_VOID(cusolverDnCheevd_bufferSize(
+                    cusolver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+                    n, Af, n, ewf, &lwork));
+                cheevd_lwork_cache[n] = lwork;
+            }
+            int n_st = std::min(C, N_SOLVER_STREAMS);
+            for (int s = 0; s < n_st; ++s) {
+                d_solver_work[s].ensure((size_t)std::max(lwork, 1) * sizeof(cuFloatComplex));
+            }
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+            for (int s = 0; s < n_st; ++s) {
+                CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+            }
+            for (int c = 0; c < C; ++c) {
+                int s = c % n_st;
+                CUSOLVER_CHECK_VOID(cusolverDnCheevd(
+                    solver_handles[s], CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+                    n, Af + (size_t)c * n * n, n, ewf + (size_t)c * n,
+                    (cuFloatComplex*)d_solver_work[s].ptr, lwork, info_d + c));
+            }
+            for (int s = 0; s < n_st; ++s) {
+                CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+                CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+            }
+            std::vector<int> info_h(C, 0);
+            CUDA_CHECK_VOID(cudaMemcpy(info_h.data(), info_d, (size_t)C * sizeof(int), cudaMemcpyDeviceToHost));
+            bool ok = true;
+            for (int c = 0; c < C; ++c) if (info_h[c] != 0) ok = false;
+            if (ok) {
+                k_vyv_cast_c2z<<<(int)((tot + 255) / 256), 256>>>(tot, (const float2*)Af, A_d);
+                k_vyv_cast_f2d<<<(C * n + 255) / 256, 256>>>((long long)C * n, ewf, ew_d);
+                return;
+            }
+        }
+        if (n >= 512 && C <= 6) {
+            int lwork = 0;
+            auto it = zheevd_lwork_cache.find(n);
+            if (it != zheevd_lwork_cache.end()) {
+                lwork = it->second;
+            } else {
+                CUSOLVER_CHECK_VOID(cusolverDnZheevd_bufferSize(
+                    cusolver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+                    n, A, n, ew_d, &lwork));
+                zheevd_lwork_cache[n] = lwork;
+            }
+            int n_st = std::min(C, N_SOLVER_STREAMS);
+            for (int s = 0; s < n_st; ++s) {
+                d_solver_work[s].ensure((size_t)std::max(lwork, 1) * sizeof(cuDoubleComplex));
+            }
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+            for (int s = 0; s < n_st; ++s) {
+                CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+            }
+            for (int c = 0; c < C; ++c) {
+                int s = c % n_st;
+                CUSOLVER_CHECK_VOID(cusolverDnZheevd(
+                    solver_handles[s], CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+                    n, A + (size_t)c * n * n, n, ew_d + (size_t)c * n,
+                    (cuDoubleComplex*)d_solver_work[s].ptr, lwork, info_d + c));
+            }
+            for (int s = 0; s < n_st; ++s) {
+                CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+                CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+            }
             return;
         }
         // Workspace is a few MB per matrix, so bound the matrices per call
@@ -3616,6 +4842,324 @@ struct BatchedGPUEngine {
                 n, CUDA_C_64F, Ac, n, CUDA_R_64F, wc, CUDA_C_64F,
                 work_d, dev_bytes, syev_host_work.data(), host_bytes, info_d + c0, Cc));
         }
+    }
+
+    // Attempt fast Cholesky orthonormalization: R^H R = G (upper), then X <- X R^{-1} in-place.
+    // Returns true iff ALL C blocks are well-conditioned (info == 0 and min diag(R) > 1e-2).
+    bool batched_chol_ortho(
+        int C, int m, int kdim, int ld_x, int off_x,
+        const int* unconv_per_c_d,
+        double2* G_d,
+        const double2* W_in, int ld_w,
+        double2* X_out,
+        const double2* SW_in = nullptr,
+        double2* SX_out = nullptr
+    ) {
+        if (C <= 0 || m <= 0) return true;
+        int* info_d = (int*)d_dav_info.ensure((size_t)C * sizeof(int));
+        int* ok_d = (int*)d_chol_ok.ensure(sizeof(int));
+        k_batched_sanitize_gram_chol<<<(int)(((long long)C * m * m + 255) / 256), 256>>>(C, m, unconv_per_c_d, G_d);
+
+        int lwork = 0;
+        auto it = zpotrf_lwork_cache.find(m);
+        if (it != zpotrf_lwork_cache.end()) {
+            lwork = it->second;
+        } else {
+            CUSOLVER_CHECK_VOID(cusolverDnZpotrf_bufferSize(
+                cusolver, CUBLAS_FILL_MODE_UPPER, m, (cuDoubleComplex*)G_d, m, &lwork));
+            zpotrf_lwork_cache[m] = lwork;
+        }
+        int n_st = std::min(C, N_SOLVER_STREAMS);
+        for (int s = 0; s < n_st; ++s) {
+            d_solver_work[s].ensure((size_t)std::max(lwork, 1) * sizeof(cuDoubleComplex));
+        }
+        CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+        for (int s = 0; s < n_st; ++s) {
+            CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+        }
+        auto* G = (cuDoubleComplex*)G_d;
+        for (int c = 0; c < C; ++c) {
+            int s = c % n_st;
+            CUSOLVER_CHECK_VOID(cusolverDnZpotrf(
+                solver_handles[s], CUBLAS_FILL_MODE_UPPER, m,
+                G + (size_t)c * m * m, m,
+                (cuDoubleComplex*)d_solver_work[s].ptr, lwork, info_d + c));
+        }
+        for (int s = 0; s < n_st; ++s) {
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+            CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+        }
+        int ok_h = 1;
+        CUDA_CHECK_VOID(cudaMemcpy(ok_d, &ok_h, sizeof(int), cudaMemcpyHostToDevice));
+        k_batched_check_chol<<<(C * m + 255) / 256, 256>>>(C, m, 1.0e-1, info_d, G_d, ok_d);
+        CUDA_CHECK_VOID(cudaMemcpy(&ok_h, ok_d, sizeof(int), cudaMemcpyDeviceToHost));
+        if (!ok_h) return false;
+
+        // Copy W -> X_out[:, off_x:off_x+m] (and SW -> SX_out) then apply R^{-1} in-place via Ztrsm!
+        k_batched_copy_cols<<<(int)(((long long)C * m * kdim + 255) / 256), 256>>>(
+            C, m, kdim, W_in, ld_w, 0, X_out, ld_x, off_x);
+        if (SW_in && SX_out) {
+            k_batched_copy_cols<<<(int)(((long long)C * m * kdim + 255) / 256), 256>>>(
+                C, m, kdim, SW_in, ld_w, 0, SX_out, ld_x, off_x);
+        }
+        const cuDoubleComplex one = make_cuDoubleComplex(1.0, 0.0);
+        CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+        for (int s = 0; s < n_st; ++s) {
+            CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+        }
+        for (int c = 0; c < C; ++c) {
+            int s = c % n_st;
+            const cuDoubleComplex* Rc = G + (size_t)c * m * m;
+            cuDoubleComplex* Xc = (cuDoubleComplex*)(X_out + ((size_t)c * ld_x + off_x) * kdim);
+            CUBLAS_CHECK_VOID(cublasZtrsm(
+                solver_cublas[s], CUBLAS_SIDE_RIGHT, CUBLAS_FILL_MODE_UPPER,
+                CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, kdim, m, &one, Rc, m, Xc, kdim));
+            if (SW_in && SX_out) {
+                cuDoubleComplex* SXc = (cuDoubleComplex*)(SX_out + ((size_t)c * ld_x + off_x) * kdim);
+                CUBLAS_CHECK_VOID(cublasZtrsm(
+                    solver_cublas[s], CUBLAS_SIDE_RIGHT, CUBLAS_FILL_MODE_UPPER,
+                    CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, kdim, m, &one, Rc, m, SXc, kdim));
+            }
+        }
+        for (int s = 0; s < n_st; ++s) {
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+            CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+        }
+        return true;
+    }
+
+    // Batched Generalized Hermitian Eigensolver: H_d V = S_d V diag(ew_d) for C matrices (n x n).
+    // Fast path: FP32 Cpotrf+Ctrsm+Cheevd+Ctrsm when use_fp32 && n > 1400 && C <= 6 (auto fallback to FP64).
+    // Exact path: Multi-stream Zpotrf(UPPER) + Ztrsm + batched_zheev + Ztrsm(m_out cols).
+    // Returns true on success (V[:, 0:m_out] written in-place to H_d); false if S_d is ill-conditioned.
+    bool batched_zhegv(
+        int C, int n, int m_out,
+        double2* H_d, double2* S_d, double* ew_d,
+        int use_fp32 = 0
+    ) {
+        if (C <= 0 || n <= 0) return true;
+        int* info_d = (int*)d_dav_info.ensure((size_t)C * sizeof(int));
+        int* ok_d = (int*)d_chol_ok.ensure(sizeof(int));
+        int n_st = std::min(C, N_SOLVER_STREAMS);
+
+        if (use_fp32 && n > 1400 && C <= 6) {
+            long long tot = (long long)C * n * n;
+            auto* Hf = (cuFloatComplex*)d_eig_f32.ensure((size_t)tot * sizeof(cuFloatComplex));
+            auto* Sf = (cuFloatComplex*)d_eig_s_f32.ensure((size_t)tot * sizeof(cuFloatComplex));
+            auto* ewf = (float*)d_ew_f32.ensure((size_t)C * n * sizeof(float));
+            k_vyv_cast_z2c<<<(int)((tot + 255) / 256), 256>>>(tot, H_d, (float2*)Hf);
+            k_vyv_cast_z2c<<<(int)((tot + 255) / 256), 256>>>(tot, S_d, (float2*)Sf);
+
+            int lwork_pot = 0, lwork_evd = 0;
+            auto itp = cpotrf_lwork_cache.find(n);
+            if (itp != cpotrf_lwork_cache.end()) lwork_pot = itp->second;
+            else {
+                CUSOLVER_CHECK_VOID(cusolverDnCpotrf_bufferSize(
+                    cusolver, CUBLAS_FILL_MODE_UPPER, n, Sf, n, &lwork_pot));
+                cpotrf_lwork_cache[n] = lwork_pot;
+            }
+            auto ite = cheevd_lwork_cache.find(n);
+            if (ite != cheevd_lwork_cache.end()) lwork_evd = ite->second;
+            else {
+                CUSOLVER_CHECK_VOID(cusolverDnCheevd_bufferSize(
+                    cusolver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+                    n, Hf, n, ewf, &lwork_evd));
+                cheevd_lwork_cache[n] = lwork_evd;
+            }
+            int lwork = std::max({lwork_pot, lwork_evd, 1});
+            for (int s = 0; s < n_st; ++s) {
+                d_solver_work[s].ensure((size_t)lwork * sizeof(cuFloatComplex));
+            }
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+            for (int s = 0; s < n_st; ++s) CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+            for (int c = 0; c < C; ++c) {
+                int s = c % n_st;
+                CUSOLVER_CHECK_VOID(cusolverDnCpotrf(
+                    solver_handles[s], CUBLAS_FILL_MODE_UPPER, n,
+                    Sf + (size_t)c * n * n, n,
+                    (cuFloatComplex*)d_solver_work[s].ptr, lwork_pot, info_d + c));
+            }
+            for (int s = 0; s < n_st; ++s) {
+                CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+                CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+            }
+            int ok_h = 1;
+            CUDA_CHECK_VOID(cudaMemcpy(ok_d, &ok_h, sizeof(int), cudaMemcpyHostToDevice));
+            k_batched_check_chol_f32<<<(C * n + 255) / 256, 256>>>(C, n, 0.15f, info_d, (const float2*)Sf, ok_d);
+            CUDA_CHECK_VOID(cudaMemcpy(&ok_h, ok_d, sizeof(int), cudaMemcpyDeviceToHost));
+            if (ok_h) {
+                const cuFloatComplex onef = make_cuFloatComplex(1.0f, 0.0f);
+                CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+                for (int s = 0; s < n_st; ++s) CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+                for (int c = 0; c < C; ++c) {
+                    int s = c % n_st;
+                    cuFloatComplex* Hc = Hf + (size_t)c * n * n;
+                    cuFloatComplex* Uc = Sf + (size_t)c * n * n;
+                    CUBLAS_CHECK_VOID(cublasCtrsm(solver_cublas[s], CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER,
+                        CUBLAS_OP_C, CUBLAS_DIAG_NON_UNIT, n, n, &onef, Uc, n, Hc, n));
+                    CUBLAS_CHECK_VOID(cublasCtrsm(solver_cublas[s], CUBLAS_SIDE_RIGHT, CUBLAS_FILL_MODE_UPPER,
+                        CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, n, n, &onef, Uc, n, Hc, n));
+                    CUSOLVER_CHECK_VOID(cusolverDnCheevd(
+                        solver_handles[s], CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+                        n, Hc, n, ewf + (size_t)c * n,
+                        (cuFloatComplex*)d_solver_work[s].ptr, lwork_evd, info_d + c));
+                    CUBLAS_CHECK_VOID(cublasCtrsm(solver_cublas[s], CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER,
+                        CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, n, m_out, &onef, Uc, n, Hc, n));
+                }
+                for (int s = 0; s < n_st; ++s) {
+                    CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+                    CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+                }
+                std::vector<int> info_h(C, 0);
+                CUDA_CHECK_VOID(cudaMemcpy(info_h.data(), info_d, (size_t)C * sizeof(int), cudaMemcpyDeviceToHost));
+                bool ev_ok = true;
+                for (int c = 0; c < C; ++c) if (info_h[c] != 0) ev_ok = false;
+                if (ev_ok) {
+                    k_vyv_cast_c2z<<<(int)((tot + 255) / 256), 256>>>(tot, (const float2*)Hf, H_d);
+                    k_vyv_cast_f2d<<<(C * n + 255) / 256, 256>>>((long long)C * n, ewf, ew_d);
+                    return true;
+                }
+            }
+            // Fall through to exact FP64!
+        }
+
+        // Exact FP64 Cholesky S = U^H U (UPPER)
+        int lwork_pot = 0;
+        auto itp = zpotrf_lwork_cache.find(n);
+        if (itp != zpotrf_lwork_cache.end()) lwork_pot = itp->second;
+        else {
+            CUSOLVER_CHECK_VOID(cusolverDnZpotrf_bufferSize(
+                cusolver, CUBLAS_FILL_MODE_UPPER, n, (cuDoubleComplex*)S_d, n, &lwork_pot));
+            zpotrf_lwork_cache[n] = lwork_pot;
+        }
+        for (int s = 0; s < n_st; ++s) {
+            d_solver_work[s].ensure((size_t)std::max(lwork_pot, 1) * sizeof(cuDoubleComplex));
+        }
+        auto* H = (cuDoubleComplex*)H_d;
+        auto* S = (cuDoubleComplex*)S_d;
+        CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+        for (int s = 0; s < n_st; ++s) CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+        for (int c = 0; c < C; ++c) {
+            int s = c % n_st;
+            CUSOLVER_CHECK_VOID(cusolverDnZpotrf(
+                solver_handles[s], CUBLAS_FILL_MODE_UPPER, n,
+                S + (size_t)c * n * n, n,
+                (cuDoubleComplex*)d_solver_work[s].ptr, lwork_pot, info_d + c));
+        }
+        for (int s = 0; s < n_st; ++s) {
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+            CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+        }
+        int ok_h = 1;
+        CUDA_CHECK_VOID(cudaMemcpy(ok_d, &ok_h, sizeof(int), cudaMemcpyHostToDevice));
+        k_batched_check_chol<<<(C * n + 255) / 256, 256>>>(C, n, 1.0e-3, info_d, S_d, ok_d);
+        CUDA_CHECK_VOID(cudaMemcpy(&ok_h, ok_d, sizeof(int), cudaMemcpyDeviceToHost));
+        if (!ok_h) return false;
+
+        // Transform H <- U^{-H} H U^{-1}, eigensolve, and back-transform V <- U^{-1} Z.
+        // For large n & small C (multi-stream Zheevd path), fuse all 4 ops per stream with ZERO extra barriers!
+        const cuDoubleComplex one = make_cuDoubleComplex(1.0, 0.0);
+        if (n >= 512 && C <= 6) {
+            int lwork_evd = 0;
+            auto it = zheevd_lwork_cache.find(n);
+            if (it != zheevd_lwork_cache.end()) lwork_evd = it->second;
+            else {
+                CUSOLVER_CHECK_VOID(cusolverDnZheevd_bufferSize(
+                    cusolver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+                    n, H, n, ew_d, &lwork_evd));
+                zheevd_lwork_cache[n] = lwork_evd;
+            }
+            for (int s = 0; s < n_st; ++s) {
+                d_solver_work[s].ensure((size_t)std::max(lwork_evd, 1) * sizeof(cuDoubleComplex));
+            }
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+            for (int s = 0; s < n_st; ++s) CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+            for (int c = 0; c < C; ++c) {
+                int s = c % n_st;
+                cuDoubleComplex* Hc = H + (size_t)c * n * n;
+                const cuDoubleComplex* Uc = S + (size_t)c * n * n;
+                CUBLAS_CHECK_VOID(cublasZtrsm(solver_cublas[s], CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER,
+                    CUBLAS_OP_C, CUBLAS_DIAG_NON_UNIT, n, n, &one, Uc, n, Hc, n));
+                CUBLAS_CHECK_VOID(cublasZtrsm(solver_cublas[s], CUBLAS_SIDE_RIGHT, CUBLAS_FILL_MODE_UPPER,
+                    CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, n, n, &one, Uc, n, Hc, n));
+                CUSOLVER_CHECK_VOID(cusolverDnZheevd(
+                    solver_handles[s], CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+                    n, Hc, n, ew_d + (size_t)c * n,
+                    (cuDoubleComplex*)d_solver_work[s].ptr, lwork_evd, info_d + c));
+                CUBLAS_CHECK_VOID(cublasZtrsm(solver_cublas[s], CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER,
+                    CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, n, m_out, &one, Uc, n, Hc, n));
+            }
+            for (int s = 0; s < n_st; ++s) {
+                CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+                CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+            }
+            return true;
+        }
+
+        CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+        for (int s = 0; s < n_st; ++s) CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+        for (int c = 0; c < C; ++c) {
+            int s = c % n_st;
+            cuDoubleComplex* Hc = H + (size_t)c * n * n;
+            const cuDoubleComplex* Uc = S + (size_t)c * n * n;
+            CUBLAS_CHECK_VOID(cublasZtrsm(solver_cublas[s], CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER,
+                CUBLAS_OP_C, CUBLAS_DIAG_NON_UNIT, n, n, &one, Uc, n, Hc, n));
+            CUBLAS_CHECK_VOID(cublasZtrsm(solver_cublas[s], CUBLAS_SIDE_RIGHT, CUBLAS_FILL_MODE_UPPER,
+                CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, n, n, &one, Uc, n, Hc, n));
+        }
+        for (int s = 0; s < n_st; ++s) {
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+            CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+        }
+
+        // Standard Hermitian eigensolve on transformed H (reuses optimal Zheevj / XsyevBatched!)
+        batched_zheev(C, n, H_d, ew_d, 0);
+
+        // Back-transform V[:, 0:m_out] <- U^{-1} Z[:, 0:m_out]
+        CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+        for (int s = 0; s < n_st; ++s) CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[s], ev_solver_start, 0));
+        for (int c = 0; c < C; ++c) {
+            int s = c % n_st;
+            cuDoubleComplex* Hc = H + (size_t)c * n * n;
+            const cuDoubleComplex* Uc = S + (size_t)c * n * n;
+            CUBLAS_CHECK_VOID(cublasZtrsm(solver_cublas[s], CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER,
+                CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, n, m_out, &one, Uc, n, Hc, n));
+        }
+        for (int s = 0; s < n_st; ++s) {
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[s], solver_streams[s]));
+            CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[s], 0));
+        }
+        return true;
+    }
+
+    // Exact Loewdin fallback for rank-deficient / ill-conditioned S_d:
+    // expects clean H_d and S_d [C, n, n]; writes V = X Z in-place to H_d and eigenvalues to ew_d.
+    void batched_zhegv_loewdin(int C, int n, double2* H_d, double2* S_d, double* ew_d) {
+        if (C <= 0 || n <= 0) return;
+        const cuDoubleComplex one = make_cuDoubleComplex(1.0, 0.0);
+        const cuDoubleComplex zero = make_cuDoubleComplex(0.0, 0.0);
+        double* lam_d = (double*)d_gram_ew.ensure((size_t)C * n * sizeof(double));
+        int* vmask_d = (int*)d_loew_mask.ensure((size_t)C * n * sizeof(int));
+        double2* tmp_d = (double2*)d_loew_tmp.ensure((size_t)C * n * n * sizeof(double2));
+
+        batched_zheev(C, n, S_d, lam_d, 0);
+        k_batched_gram_invsqrt<<<(int)(((long long)C * n * n + 255) / 256), 256>>>(
+            C, n, lam_d, S_d, vmask_d, 1.0e-10);
+        batched_zgemm(CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, &one,
+            (const cuDoubleComplex*)H_d, n, (long long)n * n,
+            (const cuDoubleComplex*)S_d, n, (long long)n * n,
+            &zero, (cuDoubleComplex*)tmp_d, n, (long long)n * n, C);
+        batched_zgemm(CUBLAS_OP_C, CUBLAS_OP_N, n, n, n, &one,
+            (const cuDoubleComplex*)S_d, n, (long long)n * n,
+            (const cuDoubleComplex*)tmp_d, n, (long long)n * n,
+            &zero, (cuDoubleComplex*)H_d, n, (long long)n * n, C);
+        k_batched_sanitize_hc_all<<<(int)(((long long)C * n * n + 255) / 256), 256>>>(C, n, vmask_d, H_d);
+        batched_zheev(C, n, H_d, ew_d, 0);
+        batched_zgemm(CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, &one,
+            (const cuDoubleComplex*)S_d, n, (long long)n * n,
+            (const cuDoubleComplex*)H_d, n, (long long)n * n,
+            &zero, (cuDoubleComplex*)tmp_d, n, (long long)n * n, C);
+        CUDA_CHECK_VOID(cudaMemcpy(H_d, tmp_d, (size_t)C * n * n * sizeof(double2), cudaMemcpyDeviceToDevice));
     }
 
     // Batched H|psi> for C_batch (b, k) pairs, m bands starting at col_offset.
@@ -3640,9 +5184,18 @@ struct BatchedGPUEngine {
         const double2* qq_so_d = nullptr,
         // Optional Hybrid EXX ACE projector xi_c[C, nbnd_ace, kdim]
         const double2* xi_c_d = nullptr,
-        int nbnd_ace = 0
+        int nbnd_ace = 0,
+        int oz_vnl_cn = 0,
+        int oz_vnl_nn = 0,
+        double* prof_vloc_s = nullptr,
+        double* prof_vnl_s = nullptr,
+        const int* xy_to_stick_d = nullptr,
+        const int* stick_xy_d = nullptr,
+        int n_sticks = 0
     ) {
         int kdim = npol * npwx;
+        std::chrono::steady_clock::time_point tp_h;
+        if (prof_vloc_s) { cudaDeviceSynchronize(); tp_h = std::chrono::steady_clock::now(); }
         // 1. Kinetic term across all C * m * kdim
         {
             long long tot = (long long)C * m * kdim;
@@ -3652,8 +5205,7 @@ struct BatchedGPUEngine {
                 g2kin_d, shared_k_grid, psi_d, col_offset, hpsi_d);
         }
 
-        // 2. Local potential V_eff via large batched 3D cuFFT — compacted to ONLY active/valid columns
-        //    with power-of-2 plan quantization (zero per-iter plan churn!) + safe early FP32!
+        // 2. Collect active/valid items for V_loc FFTs
         std::vector<int> h_ic, h_iib;
         h_ic.reserve((size_t)C * m);
         h_iib.reserve((size_t)C * m);
@@ -3665,105 +5217,204 @@ struct BatchedGPUEngine {
             }
         }
         int total_items = (int)h_ic.size();
-        if (total_items > 0) {
-            size_t elem_sz = use_fp32_vloc ? sizeof(float2) : sizeof(double2);
-            size_t bytes_per_item = (size_t)npol * nnr_s * elem_sz;
-            // Choose power-of-2 cap fitting ~512 MiB
-            int raw_cap = std::max(1, (int)((512ULL * 1024ULL * 1024ULL) / std::max(bytes_per_item, (size_t)1)));
-            int max_fft_items = 1;
-            while ((max_fft_items << 1) <= raw_cap && max_fft_items < 1024) max_fft_items <<= 1;
-            int plan_max = quant_pow2(std::min(max_fft_items, total_items), max_fft_items);
-            void* fft_raw = d_fft_buf.ensure((size_t)plan_max * bytes_per_item);
 
-            int* item_c_d = (int*)d_item_c.ensure((size_t)total_items * sizeof(int));
-            int* item_ib_d = (int*)d_item_ib.ensure((size_t)total_items * sizeof(int));
+        // Pre-allocate V_NL & V_loc scratch before dual-stream dispatch so zero sync cudaMalloc stalls overlap!
+        int nm = npol * m;
+        double2* becp_d = (nkb > 0) ? (double2*)d_becp.ensure((size_t)C * nm * nkb * sizeof(double2)) : nullptr;
+        double2* ps_d   = (nkb > 0) ? (double2*)d_ps.ensure((size_t)C * nm * nkb * sizeof(double2)) : nullptr;
+        const bool overlap_vnl = (nkb > 0 && total_items > 0 && prof_vloc_s == nullptr);
+        const cuDoubleComplex one = make_cuDoubleComplex(1.0, 0.0);
+        const cuDoubleComplex zero = make_cuDoubleComplex(0.0, 0.0);
+        const cuDoubleComplex* psi_off = (const cuDoubleComplex*)(psi_d + (size_t)col_offset * kdim);
+        cuDoubleComplex* hpsi_off = (cuDoubleComplex*)(hpsi_d + (size_t)col_offset * kdim);
+        long long strideA = (long long)npwx * nkb;
+        long long strideB = (long long)ld_cols * kdim;
+        long long strideC = (long long)nkb * nm;
+
+        int* item_c_d = nullptr;
+        int* item_ib_d = nullptr;
+        void* fft_raw = nullptr;
+        void* zbuf_raw = nullptr;
+        int max_fft_items = 1;
+        size_t elem_sz = use_fp32_vloc ? sizeof(float2) : sizeof(double2);
+        size_t bytes_per_item = (size_t)npol * nnr_s * elem_sz;
+        int nxy = nr1s * nr2s;
+        bool use_pruned = (xy_to_stick_d != nullptr && stick_xy_d != nullptr &&
+                           nnr_s >= 65536 && n_sticks > 0 && n_sticks * 4 < nxy * 3);
+        if (total_items > 0) {
+            size_t fft_cap_bytes = use_pruned ? (512ULL * 1024ULL * 1024ULL) : (1024ULL * 1024ULL * 1024ULL);
+            int raw_cap = std::max(1, (int)(fft_cap_bytes / std::max(bytes_per_item, (size_t)1)));
+            int item_hi = use_pruned ? 256 : 1024;
+            while ((max_fft_items << 1) <= raw_cap && max_fft_items < item_hi) max_fft_items <<= 1;
+            int plan_max = quant_pow2(std::min(max_fft_items, total_items), max_fft_items);
+            fft_raw = d_fft_buf.ensure((size_t)plan_max * bytes_per_item);
+            if (use_pruned) {
+                int max_zb = ((plan_max * npol * n_sticks + 127) / 128) * 128;
+                zbuf_raw = d_zstick_buf.ensure((size_t)max_zb * (size_t)nr3s * elem_sz);
+            }
+            item_c_d = (int*)d_item_c.ensure((size_t)total_items * sizeof(int));
+            item_ib_d = (int*)d_item_ib.ensure((size_t)total_items * sizeof(int));
             CUDA_CHECK_VOID(cudaMemcpy(item_c_d, h_ic.data(), (size_t)total_items * sizeof(int), cudaMemcpyHostToDevice));
             CUDA_CHECK_VOID(cudaMemcpy(item_ib_d, h_iib.data(), (size_t)total_items * sizeof(int), cudaMemcpyHostToDevice));
+        }
 
+        // Launch V_NL steps 1 & 2 (becp = VKB^H @ psi, ps = deeq @ becp) on solver_streams[0]
+        // CONCURRENTLY with V_loc FFTs on stream 0 (100% disjoint buffers, does not touch hpsi!)
+        if (overlap_vnl) {
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_start, 0));
+            CUDA_CHECK_VOID(cudaStreamWaitEvent(solver_streams[0], ev_solver_start, 0));
+            batched_zgemm(
+                CUBLAS_OP_C, CUBLAS_OP_N, nkb, nm, npwx,
+                &one, (const cuDoubleComplex*)vkb_c_d, npwx, strideA,
+                psi_off, npwx, strideB, &zero, (cuDoubleComplex*)becp_d, nkb, strideC,
+                C, oz_vnl_cn, solver_cublas[0], solver_streams[0]);
+            long long tot = (long long)C * m * nkb;
+            k_batched_apply_deeq<<<(int)((tot + 255) / 256), 256, 0, solver_streams[0]>>>(
+                C, m, nkb, nhm, nat, nspin, npol, chunk_b_d, chunk_k_d, isk_d, nks,
+                ityp_d, nh_d, ofs_d, deeq_nc_d, deeq_d, becp_d, ps_d);
+            CUDA_CHECK_VOID(cudaEventRecord(ev_solver_done[0], solver_streams[0]));
+        }
+
+        // 2b. Local potential V_eff via Pruned 1D-Z + 2D-XY cuFFT (or 3D cuFFT on small grids)
+        if (total_items > 0) {
             double inv_N = 1.0 / (double)nnr_s;
             for (int it0 = 0; it0 < total_items; it0 += max_fft_items) {
                 int n_it = std::min(max_fft_items, total_items - it0);
                 int n_p = quant_pow2(n_it, max_fft_items);
-                cufftHandle plan = get_plan3d(nr1s, nr2s, nr3s, n_p * npol, use_fp32_vloc);
-                CUDA_CHECK_VOID(cudaMemset(fft_raw, 0, (size_t)n_p * bytes_per_item));
-                if (use_fp32_vloc) {
-                    float2* fft_buf = (float2*)fft_raw;
+                if (use_pruned) {
+                    int n_batch_p = n_p * npol;
+                    int n_batch_it = n_it * npol;
+                    int z_batch = ((n_batch_p * n_sticks + 127) / 128) * 128;
+                    cufftHandle plan_z = get_plan1d_z(nr3s, z_batch, use_fp32_vloc, 0);
+                    cufftHandle plan_xy = get_plan2d_xy(nr1s, nr2s, n_batch_p * nr3s, use_fp32_vloc, 0);
+                    CUDA_CHECK_VOID(cudaMemsetAsync(zbuf_raw, 0, (size_t)z_batch * (size_t)nr3s * elem_sz, 0));
                     long long tot_pw = (long long)n_it * npol * npwx;
-                    k_batched_scatter_psi_f32<<<(int)((tot_pw + 255) / 256), 256>>>(
-                        n_it, npwx, npol, nnr_s, ld_cols, col_offset,
-                        item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
-                        ngk_d, nks, igk_idx3d_d, shared_k_grid, psi_d, fft_buf);
-                    CUFFT_CHECK_VOID(cufftExecC2C(plan, (cufftComplex*)fft_buf, (cufftComplex*)fft_buf, CUFFT_INVERSE));
-                    long long tot_r = (long long)n_it * nnr_s;
-                    k_batched_apply_vloc_f32<<<(int)((tot_r + 255) / 256), 256>>>(
-                        n_it, nnr_s, nspin, npol, domag, item_c_d + it0, chunk_b_d, chunk_k_d,
-                        isk_d, nks, vrs_d, fft_buf);
-                    CUFFT_CHECK_VOID(cufftExecC2C(plan, (cufftComplex*)fft_buf, (cufftComplex*)fft_buf, CUFFT_FORWARD));
-                    k_batched_gather_hpsi_f32<<<(int)((tot_pw + 255) / 256), 256>>>(
-                        n_it, npwx, npol, nnr_s, ld_cols, col_offset, inv_N,
-                        item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
-                        ngk_d, nks, igk_idx3d_d, shared_k_grid, fft_buf, hpsi_d);
+                    long long tot_xy = (long long)n_batch_it * nxy * nr3s;
+                    long long tot_r  = (long long)n_it * nnr_s;
+                    long long tot_z  = (long long)n_batch_it * n_sticks * nr3s;
+                    if (use_fp32_vloc) {
+                        float2* zbuf = (float2*)zbuf_raw;
+                        float2* xybuf = (float2*)fft_raw;
+                        k_batched_scatter_sticks<float2><<<(int)((tot_pw + 255) / 256), 256>>>(
+                            n_it, npwx, npol, nxy, nr3s, n_sticks, ld_cols, col_offset,
+                            item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
+                            ngk_d, nks, igk_idx3d_d, shared_k_grid, xy_to_stick_d, psi_d, zbuf);
+                        CUFFT_CHECK_VOID(cufftExecC2C(plan_z, (cufftComplex*)zbuf, (cufftComplex*)zbuf, CUFFT_INVERSE));
+                        k_batched_unpack_sticks_to_xy<float2><<<(int)((tot_xy + 255) / 256), 256>>>(
+                            nxy, nr3s, n_sticks, n_batch_it, xy_to_stick_d, zbuf, xybuf);
+                        CUFFT_CHECK_VOID(cufftExecC2C(plan_xy, (cufftComplex*)xybuf, (cufftComplex*)xybuf, CUFFT_INVERSE));
+                        k_batched_apply_vloc_f32<<<(int)((tot_r + 255) / 256), 256>>>(
+                            n_it, nnr_s, nspin, npol, domag, item_c_d + it0, chunk_b_d, chunk_k_d,
+                            isk_d, nks, vrs_d, xybuf);
+                        CUFFT_CHECK_VOID(cufftExecC2C(plan_xy, (cufftComplex*)xybuf, (cufftComplex*)xybuf, CUFFT_FORWARD));
+                        k_batched_pack_xy_to_sticks<float2><<<(int)((tot_z + 255) / 256), 256>>>(
+                            nxy, nr3s, n_sticks, n_batch_it, stick_xy_d, xybuf, zbuf);
+                        CUFFT_CHECK_VOID(cufftExecC2C(plan_z, (cufftComplex*)zbuf, (cufftComplex*)zbuf, CUFFT_FORWARD));
+                        k_batched_gather_sticks_accum<float2><<<(int)((tot_pw + 255) / 256), 256>>>(
+                            n_it, npwx, npol, nxy, nr3s, n_sticks, ld_cols, col_offset, inv_N,
+                            item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
+                            ngk_d, nks, igk_idx3d_d, shared_k_grid, xy_to_stick_d, zbuf, hpsi_d);
+                    } else {
+                        double2* zbuf = (double2*)zbuf_raw;
+                        double2* xybuf = (double2*)fft_raw;
+                        k_batched_scatter_sticks<double2><<<(int)((tot_pw + 255) / 256), 256>>>(
+                            n_it, npwx, npol, nxy, nr3s, n_sticks, ld_cols, col_offset,
+                            item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
+                            ngk_d, nks, igk_idx3d_d, shared_k_grid, xy_to_stick_d, psi_d, zbuf);
+                        CUFFT_CHECK_VOID(cufftExecZ2Z(plan_z, (cufftDoubleComplex*)zbuf, (cufftDoubleComplex*)zbuf, CUFFT_INVERSE));
+                        k_batched_unpack_sticks_to_xy<double2><<<(int)((tot_xy + 255) / 256), 256>>>(
+                            nxy, nr3s, n_sticks, n_batch_it, xy_to_stick_d, zbuf, xybuf);
+                        CUFFT_CHECK_VOID(cufftExecZ2Z(plan_xy, (cufftDoubleComplex*)xybuf, (cufftDoubleComplex*)xybuf, CUFFT_INVERSE));
+                        k_batched_apply_vloc<<<(int)((tot_r + 255) / 256), 256>>>(
+                            n_it, nnr_s, nspin, npol, domag, item_c_d + it0, chunk_b_d, chunk_k_d,
+                            isk_d, nks, vrs_d, xybuf);
+                        CUFFT_CHECK_VOID(cufftExecZ2Z(plan_xy, (cufftDoubleComplex*)xybuf, (cufftDoubleComplex*)xybuf, CUFFT_FORWARD));
+                        k_batched_pack_xy_to_sticks<double2><<<(int)((tot_z + 255) / 256), 256>>>(
+                            nxy, nr3s, n_sticks, n_batch_it, stick_xy_d, xybuf, zbuf);
+                        CUFFT_CHECK_VOID(cufftExecZ2Z(plan_z, (cufftDoubleComplex*)zbuf, (cufftDoubleComplex*)zbuf, CUFFT_FORWARD));
+                        k_batched_gather_sticks_accum<double2><<<(int)((tot_pw + 255) / 256), 256>>>(
+                            n_it, npwx, npol, nxy, nr3s, n_sticks, ld_cols, col_offset, inv_N,
+                            item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
+                            ngk_d, nks, igk_idx3d_d, shared_k_grid, xy_to_stick_d, zbuf, hpsi_d);
+                    }
                 } else {
-                    double2* fft_buf = (double2*)fft_raw;
-                    long long tot_pw = (long long)n_it * npol * npwx;
-                    k_batched_scatter_psi<<<(int)((tot_pw + 255) / 256), 256>>>(
-                        n_it, npwx, npol, nnr_s, ld_cols, col_offset,
-                        item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
-                        ngk_d, nks, igk_idx3d_d, shared_k_grid, psi_d, fft_buf);
-                    CUFFT_CHECK_VOID(cufftExecZ2Z(plan, (cufftDoubleComplex*)fft_buf, (cufftDoubleComplex*)fft_buf, CUFFT_INVERSE));
-                    long long tot_r = (long long)n_it * nnr_s;
-                    k_batched_apply_vloc<<<(int)((tot_r + 255) / 256), 256>>>(
-                        n_it, nnr_s, nspin, npol, domag, item_c_d + it0, chunk_b_d, chunk_k_d,
-                        isk_d, nks, vrs_d, fft_buf);
-                    CUFFT_CHECK_VOID(cufftExecZ2Z(plan, (cufftDoubleComplex*)fft_buf, (cufftDoubleComplex*)fft_buf, CUFFT_FORWARD));
-                    k_batched_gather_hpsi<<<(int)((tot_pw + 255) / 256), 256>>>(
-                        n_it, npwx, npol, nnr_s, ld_cols, col_offset, inv_N,
-                        item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
-                        ngk_d, nks, igk_idx3d_d, shared_k_grid, fft_buf, hpsi_d);
+                    cufftHandle plan = get_plan3d(nr1s, nr2s, nr3s, n_p * npol, use_fp32_vloc);
+                    CUDA_CHECK_VOID(cudaMemsetAsync(fft_raw, 0, (size_t)n_p * bytes_per_item, 0));
+                    if (use_fp32_vloc) {
+                        float2* fft_buf = (float2*)fft_raw;
+                        long long tot_pw = (long long)n_it * npol * npwx;
+                        k_batched_scatter_psi_f32<<<(int)((tot_pw + 255) / 256), 256>>>(
+                            n_it, npwx, npol, nnr_s, ld_cols, col_offset,
+                            item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
+                            ngk_d, nks, igk_idx3d_d, shared_k_grid, psi_d, fft_buf);
+                        CUFFT_CHECK_VOID(cufftExecC2C(plan, (cufftComplex*)fft_buf, (cufftComplex*)fft_buf, CUFFT_INVERSE));
+                        long long tot_r = (long long)n_it * nnr_s;
+                        k_batched_apply_vloc_f32<<<(int)((tot_r + 255) / 256), 256>>>(
+                            n_it, nnr_s, nspin, npol, domag, item_c_d + it0, chunk_b_d, chunk_k_d,
+                            isk_d, nks, vrs_d, fft_buf);
+                        CUFFT_CHECK_VOID(cufftExecC2C(plan, (cufftComplex*)fft_buf, (cufftComplex*)fft_buf, CUFFT_FORWARD));
+                        k_batched_gather_hpsi_f32<<<(int)((tot_pw + 255) / 256), 256>>>(
+                            n_it, npwx, npol, nnr_s, ld_cols, col_offset, inv_N,
+                            item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
+                            ngk_d, nks, igk_idx3d_d, shared_k_grid, fft_buf, hpsi_d);
+                    } else {
+                        double2* fft_buf = (double2*)fft_raw;
+                        long long tot_pw = (long long)n_it * npol * npwx;
+                        k_batched_scatter_psi<<<(int)((tot_pw + 255) / 256), 256>>>(
+                            n_it, npwx, npol, nnr_s, ld_cols, col_offset,
+                            item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
+                            ngk_d, nks, igk_idx3d_d, shared_k_grid, psi_d, fft_buf);
+                        CUFFT_CHECK_VOID(cufftExecZ2Z(plan, (cufftDoubleComplex*)fft_buf, (cufftDoubleComplex*)fft_buf, CUFFT_INVERSE));
+                        long long tot_r = (long long)n_it * nnr_s;
+                        k_batched_apply_vloc<<<(int)((tot_r + 255) / 256), 256>>>(
+                            n_it, nnr_s, nspin, npol, domag, item_c_d + it0, chunk_b_d, chunk_k_d,
+                            isk_d, nks, vrs_d, fft_buf);
+                        CUFFT_CHECK_VOID(cufftExecZ2Z(plan, (cufftDoubleComplex*)fft_buf, (cufftDoubleComplex*)fft_buf, CUFFT_FORWARD));
+                        k_batched_gather_hpsi<<<(int)((tot_pw + 255) / 256), 256>>>(
+                            n_it, npwx, npol, nnr_s, ld_cols, col_offset, inv_N,
+                            item_c_d + it0, item_ib_d + it0, chunk_b_d, chunk_k_d,
+                            ngk_d, nks, igk_idx3d_d, shared_k_grid, fft_buf, hpsi_d);
+                    }
                 }
             }
         }
 
-        // 3. Nonlocal potential V_NL via TWO cublasZgemmStridedBatched calls across all C!
+        if (prof_vloc_s) {
+            cudaDeviceSynchronize();
+            auto now = std::chrono::steady_clock::now();
+            *prof_vloc_s += std::chrono::duration<double>(now - tp_h).count();
+            tp_h = now;
+        }
+
+        // 3. Nonlocal potential V_NL: finish step 3 (hpsi += VKB @ ps) after overlapping steps 1+2!
         if (nkb > 0) {
-            int nm = npol * m;
-            double2* becp_d = (double2*)d_becp.ensure((size_t)C * nm * nkb * sizeof(double2));
-            double2* ps_d = (double2*)d_ps.ensure((size_t)C * nm * nkb * sizeof(double2));
-            const cuDoubleComplex one = make_cuDoubleComplex(1.0, 0.0);
-            const cuDoubleComplex zero = make_cuDoubleComplex(0.0, 0.0);
-
-            // Because psi(npwx, npol, m) has stride npwx between spin-up and spin-down,
-            // treating psi as (npwx, npol*m) gives becp(nkb, npol*m) in ONE batched ZGEMM!
-            const cuDoubleComplex* psi_off = (const cuDoubleComplex*)(psi_d + (size_t)col_offset * kdim);
-            cuDoubleComplex* hpsi_off = (cuDoubleComplex*)(hpsi_d + (size_t)col_offset * kdim);
-            long long strideA = (long long)npwx * nkb;
-            long long strideB = (long long)ld_cols * kdim;
-            long long strideC = (long long)nkb * nm;
-
-            CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                cublas, CUBLAS_OP_C, CUBLAS_OP_N,
-                nkb, nm, npwx,
-                &one,
-                (const cuDoubleComplex*)vkb_c_d, npwx, strideA,
-                psi_off, npwx, strideB,
-                &zero,
-                (cuDoubleComplex*)becp_d, nkb, strideC,
-                C));
-
             long long tot = (long long)C * m * nkb;
-            k_batched_apply_deeq<<<(int)((tot + 255) / 256), 256>>>(
-                C, m, nkb, nhm, nat, nspin, npol, chunk_b_d, chunk_k_d, isk_d, nks,
-                ityp_d, nh_d, ofs_d, deeq_nc_d, deeq_d, becp_d, ps_d);
+            if (overlap_vnl) {
+                CUDA_CHECK_VOID(cudaStreamWaitEvent(0, ev_solver_done[0], 0));
+            } else {
+                batched_zgemm(
+                    CUBLAS_OP_C, CUBLAS_OP_N,
+                    nkb, nm, npwx,
+                    &one,
+                    (const cuDoubleComplex*)vkb_c_d, npwx, strideA,
+                    psi_off, npwx, strideB,
+                    &zero,
+                    (cuDoubleComplex*)becp_d, nkb, strideC,
+                    C, oz_vnl_cn);
+                k_batched_apply_deeq<<<(int)((tot + 255) / 256), 256>>>(
+                    C, m, nkb, nhm, nat, nspin, npol, chunk_b_d, chunk_k_d, isk_d, nks,
+                    ityp_d, nh_d, ofs_d, deeq_nc_d, deeq_d, becp_d, ps_d);
+            }
 
-            CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                cublas, CUBLAS_OP_N, CUBLAS_OP_N,
+            batched_zgemm(
+                CUBLAS_OP_N, CUBLAS_OP_N,
                 npwx, nm, nkb,
                 &one,
                 (const cuDoubleComplex*)vkb_c_d, npwx, strideA,
                 (const cuDoubleComplex*)ps_d, nkb, strideC,
                 &one,
                 hpsi_off, npwx, strideB,
-                C));
+                C, oz_vnl_nn);
 
             // Optional USPP S|psi> = |psi> + VKB @ (qq @ becp), reusing becp_d!
             if (spsi_d != nullptr) {
@@ -3773,19 +5424,24 @@ struct BatchedGPUEngine {
                     C, m, nkb, nhm, nat, npol, lspinorb, ityp_d, tvanp_d, nh_d, ofs_d,
                     qq_nt_d, qq_so_d, becp_d, ps_d);
                 cuDoubleComplex* spsi_off = (cuDoubleComplex*)(spsi_d + (size_t)col_offset * kdim);
-                CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                    cublas, CUBLAS_OP_N, CUBLAS_OP_N,
+                batched_zgemm(
+                    CUBLAS_OP_N, CUBLAS_OP_N,
                     npwx, nm, nkb,
                     &one,
                     (const cuDoubleComplex*)vkb_c_d, npwx, strideA,
                     (const cuDoubleComplex*)ps_d, nkb, strideC,
                     &one,
                     spsi_off, npwx, strideB,
-                    C));
+                    C);
             }
         } else if (spsi_d != nullptr) {
             k_batched_copy_cols<<<(int)(((long long)C * m * kdim + 255) / 256), 256>>>(
                 C, m, kdim, psi_d, ld_cols, col_offset, spsi_d, ld_cols, col_offset);
+        }
+        if (prof_vnl_s) {
+            cudaDeviceSynchronize();
+            auto now = std::chrono::steady_clock::now();
+            *prof_vnl_s += std::chrono::duration<double>(now - tp_h).count();
         }
 
         // 4. Hybrid EXX ACE operator: hpsi -= Xi_c @ (Xi_c^H @ psi) via 2 batched ZGEMMs!
@@ -4160,7 +5816,8 @@ struct BatchedGPUEngine {
         CUDA_CHECK_VOID(cudaMemset(res_r_d, 0, (size_t)B * nks * nbnd * npol * nnr * sizeof(double2)));
 
         size_t pair_bytes = (size_t)nnr * 2ULL * sizeof(double2);
-        int raw_p = std::max(1, (int)((512ULL * 1024ULL * 1024ULL) / std::max(pair_bytes, (size_t)1)));
+        size_t pair_budget = okvan ? (2048ULL * 1024ULL * 1024ULL) : (512ULL * 1024ULL * 1024ULL);
+        int raw_p = std::max(1, (int)(pair_budget / std::max(pair_bytes, (size_t)1)));
         int max_pairs = 1;
         while ((max_pairs << 1) <= raw_p && max_pairs < 2048) max_pairs <<= 1;
 
@@ -4168,9 +5825,68 @@ struct BatchedGPUEngine {
         double2* vc_d = (double2*)d_exx_vc.ensure((size_t)max_pairs * nnr * sizeof(double2));
         double inv_N = 1.0 / (double)nnr;
 
+        // Precompute USPP augmentation channel tables (P18 GEMM path)
+        int n_aug = 0;
+        bool use_us_gemm = false;
+        int *aat_d = nullptr, *aih_d = nullptr, *ajh_d = nullptr, *aof_d = nullptr;
+        int *atom_aofs_d = nullptr, *kbat_d = nullptr, *kbih_d = nullptr;
+        double2 *q_aug_d = nullptr, *c_aug_d = nullptr, *aug_g_d = nullptr, *y_aug_d = nullptr;
+        double *fac_g_d = nullptr;
+        if (okvan && nkb > 0) {
+            std::vector<int> aat_h, aih_h, ajh_h;
+            std::vector<int> aof_h((size_t)nat * nhm * nhm, 0);
+            std::vector<int> atom_aofs_h(nat, 0);
+            std::vector<int> kbat_h(nkb, 0), kbih_h(nkb, 0);
+            for (int na = 0; na < nat; ++na) {
+                int nt = ref.ityp[na];
+                int nh_a = ref.nh[nt];
+                int ofs = ref.ofsbeta[na];
+                for (int ih = 0; ih < nh_a; ++ih) {
+                    kbat_h[ofs + ih] = na;
+                    kbih_h[ofs + ih] = ih;
+                }
+                atom_aofs_h[na] = n_aug;
+                if (!ref.tvanp[nt]) continue;
+                for (int ih = 0; ih < nh_a; ++ih) {
+                    for (int jh = ih; jh < nh_a; ++jh) {
+                        int A = n_aug++;
+                        aat_h.push_back(na);
+                        aih_h.push_back(ih);
+                        ajh_h.push_back(jh);
+                        aof_h[((size_t)na * nhm + ih) * nhm + jh] = A;
+                        aof_h[((size_t)na * nhm + jh) * nhm + ih] = A;
+                    }
+                }
+            }
+            size_t q_aug_bytes = (size_t)ngm * (size_t)n_aug * sizeof(double2);
+            if (n_aug > 0 && q_aug_bytes <= (4ULL << 30)) {
+                use_us_gemm = true;
+                aat_d = (int*)d_exx_aat.ensure((size_t)n_aug * sizeof(int));
+                aih_d = (int*)d_exx_aih.ensure((size_t)n_aug * sizeof(int));
+                ajh_d = (int*)d_exx_ajh.ensure((size_t)n_aug * sizeof(int));
+                aof_d = (int*)d_exx_aof.ensure(aof_h.size() * sizeof(int));
+                atom_aofs_d = (int*)d_exx_atom_aofs.ensure((size_t)nat * sizeof(int));
+                kbat_d = (int*)d_exx_kbat.ensure((size_t)nkb * sizeof(int));
+                kbih_d = (int*)d_exx_kbih.ensure((size_t)nkb * sizeof(int));
+                CUDA_CHECK_VOID(cudaMemcpy(aat_d, aat_h.data(), (size_t)n_aug * sizeof(int), cudaMemcpyHostToDevice));
+                CUDA_CHECK_VOID(cudaMemcpy(aih_d, aih_h.data(), (size_t)n_aug * sizeof(int), cudaMemcpyHostToDevice));
+                CUDA_CHECK_VOID(cudaMemcpy(ajh_d, ajh_h.data(), (size_t)n_aug * sizeof(int), cudaMemcpyHostToDevice));
+                CUDA_CHECK_VOID(cudaMemcpy(aof_d, aof_h.data(), aof_h.size() * sizeof(int), cudaMemcpyHostToDevice));
+                CUDA_CHECK_VOID(cudaMemcpy(atom_aofs_d, atom_aofs_h.data(), (size_t)nat * sizeof(int), cudaMemcpyHostToDevice));
+                CUDA_CHECK_VOID(cudaMemcpy(kbat_d, kbat_h.data(), (size_t)nkb * sizeof(int), cudaMemcpyHostToDevice));
+                CUDA_CHECK_VOID(cudaMemcpy(kbih_d, kbih_h.data(), (size_t)nkb * sizeof(int), cudaMemcpyHostToDevice));
+                q_aug_d = (double2*)d_exx_q_aug.ensure(q_aug_bytes);
+                c_aug_d = (double2*)d_exx_c_aug.ensure((size_t)max_pairs * n_aug * sizeof(double2));
+                aug_g_d = (double2*)d_exx_aug_g.ensure((size_t)max_pairs * ngm * sizeof(double2));
+                y_aug_d = (double2*)d_exx_y_aug.ensure((size_t)max_pairs * n_aug * sizeof(double2));
+                fac_g_d = (double*)d_exx_fac_g.ensure((size_t)ngm * sizeof(double));
+            }
+        }
+
         auto flush_pairs = [&](const std::vector<int>& pb, const std::vector<int>& pk,
                                const std::vector<int>& pi, const std::vector<int>& pikq,
-                               const std::vector<int>& pm, const double2* qgm_cur) {
+                               const std::vector<int>& pm, const double2* qgm_cur,
+                               bool gemm_us_active = false) {
             int np_tot = (int)pb.size();
             if (np_tot == 0) return;
             int* pb_d = (int*)d_exx_pb.ensure((size_t)np_tot * sizeof(int));
@@ -4200,24 +5916,56 @@ struct BatchedGPUEngine {
                 CUFFT_CHECK_VOID(cufftExecZ2Z(plan, (cufftDoubleComplex*)rhoc_d, (cufftDoubleComplex*)rhoc_d, CUFFT_FORWARD));
 
                 CUDA_CHECK_VOID(cudaMemset(vc_d, 0, (size_t)np_plan * nnr * sizeof(double2)));
-                long long tot_g = (long long)np * ngm;
-                k_batched_exx_addusxx_and_coulomb<<<(int)((tot_g + 255) / 256), 256>>>(
-                    np, ngm, nnr, nks, nkqs, nbnd, nocc, nkb, nat, nh_tri,
-                    okvan, ref.nq1, ref.nq2, ref.nq3, nqs, ref.x_gamma_extrap,
-                    ref.erfc_scrlen, ref.erf_scrlen, ref.yukawa, ref.gau_scrlen, ref.exxdiv, ref.grid_factor,
-                    inv_N,
-                    ref.at[0], ref.at[1], ref.at[2], ref.at[3], ref.at[4], ref.at[5], ref.at[6], ref.at[7], ref.at[8],
-                    pb_d + p0, pk_d + p0, pi_d + p0, pikq_d + p0, pm_d + p0,
-                    index_xk_d, xk_d, xkq_d, tpiba2_d, g_d, g_idx3d_d, xocc_d,
-                    tau_d, ityp_d, tvanp_d, nh_d, ofs_d, becpsi_d, becxx_d, qgm_cur, pqs_d + p0,
-                    rhoc_d, vc_d);
-
-                if (okvan && qgm_cur != nullptr) {
-                    k_batched_exx_newdxx_g<<<np * nkb, 256>>>(
-                        np, ngm, nnr, nks, nkqs, nbnd, nocc, nkb, nat, nh_tri,
+                if (gemm_us_active) {
+                    long long tot_c = (long long)np * n_aug;
+                    k_batched_exx_build_c_aug<<<(int)((tot_c + 255) / 256), 256>>>(
+                        np, n_aug, nks, nkqs, nbnd, nocc, nkb,
                         pb_d + p0, pk_d + p0, pi_d + p0, pikq_d + p0, pm_d + p0,
-                        omega_d, xk_d, xkq_d, g_d, g_idx3d_d, tau_d,
-                        ityp_d, tvanp_d, nh_d, ofs_d, becxx_d, qgm_cur, vc_d, deexx_d);
+                        aat_d, aih_d, ajh_d, ofs_d, becpsi_d, becxx_d, c_aug_d);
+                    // aug_g(ngm, np) = Q_aug(ngm, n_aug) @ C_aug(n_aug, np)
+                    CUBLAS_CHECK_VOID(cublasZgemm3m(
+                        cublas, CUBLAS_OP_N, CUBLAS_OP_N, ngm, np, n_aug,
+                        &one, (const cuDoubleComplex*)q_aug_d, ngm,
+                        (const cuDoubleComplex*)c_aug_d, n_aug,
+                        &zero, (cuDoubleComplex*)aug_g_d, ngm));
+                    long long tot_g = (long long)np * ngm;
+                    k_batched_exx_us_add_and_coulomb<<<(int)((tot_g + 255) / 256), 256>>>(
+                        np, ngm, nnr, nks, nocc, nqs, inv_N,
+                        pb_d + p0, pikq_d + p0, pm_d + p0,
+                        index_xk_d, g_idx3d_d, xocc_d, fac_g_d,
+                        rhoc_d, aug_g_d, vc_d);
+                    // Y_aug(n_aug, np) = Q_aug^H(n_aug, ngm) @ vc_g(ngm, np)
+                    CUBLAS_CHECK_VOID(cublasZgemm3m(
+                        cublas, CUBLAS_OP_C, CUBLAS_OP_N, n_aug, np, ngm,
+                        &one, (const cuDoubleComplex*)q_aug_d, ngm,
+                        (const cuDoubleComplex*)aug_g_d, ngm,
+                        &zero, (cuDoubleComplex*)y_aug_d, n_aug));
+                    long long tot_d = (long long)np * nkb;
+                    k_batched_exx_deexx_from_y<<<(int)((tot_d + 255) / 256), 256>>>(
+                        np, n_aug, nks, nkqs, nbnd, nocc, nkb, nhm,
+                        pb_d + p0, pk_d + p0, pi_d + p0, pikq_d + p0, pm_d + p0,
+                        omega_d, kbat_d, kbih_d, ityp_d, tvanp_d, nh_d, ofs_d,
+                        aof_d, becxx_d, y_aug_d, deexx_d);
+                } else {
+                    long long tot_g = (long long)np * ngm;
+                    k_batched_exx_addusxx_and_coulomb<<<(int)((tot_g + 255) / 256), 256>>>(
+                        np, ngm, nnr, nks, nkqs, nbnd, nocc, nkb, nat, nh_tri,
+                        okvan, ref.nq1, ref.nq2, ref.nq3, nqs, ref.x_gamma_extrap,
+                        ref.erfc_scrlen, ref.erf_scrlen, ref.yukawa, ref.gau_scrlen, ref.exxdiv, ref.grid_factor,
+                        inv_N,
+                        ref.at[0], ref.at[1], ref.at[2], ref.at[3], ref.at[4], ref.at[5], ref.at[6], ref.at[7], ref.at[8],
+                        pb_d + p0, pk_d + p0, pi_d + p0, pikq_d + p0, pm_d + p0,
+                        index_xk_d, xk_d, xkq_d, tpiba2_d, g_d, g_idx3d_d, xocc_d,
+                        tau_d, ityp_d, tvanp_d, nh_d, ofs_d, becpsi_d, becxx_d, qgm_cur, pqs_d + p0,
+                        rhoc_d, vc_d);
+
+                    if (okvan && qgm_cur != nullptr) {
+                        k_batched_exx_newdxx_g<<<np * nkb, 256>>>(
+                            np, ngm, nnr, nks, nkqs, nbnd, nocc, nkb, nat, nh_tri,
+                            pb_d + p0, pk_d + p0, pi_d + p0, pikq_d + p0, pm_d + p0,
+                            omega_d, xk_d, xkq_d, g_d, g_idx3d_d, tau_d,
+                            ityp_d, tvanp_d, nh_d, ofs_d, becxx_d, qgm_cur, vc_d, deexx_d);
+                    }
                 }
 
                 CUFFT_CHECK_VOID(cufftExecZ2Z(plan, (cufftDoubleComplex*)vc_d, (cufftDoubleComplex*)vc_d, CUFFT_INVERSE));
@@ -4246,32 +5994,65 @@ struct BatchedGPUEngine {
                     }
                 }
             }
-            flush_pairs(pb, pk, pi, pikq, pm, nullptr);
+            flush_pairs(pb, pk, pi, pikq, pm, nullptr, false);
         } else {
             // USPP: group by unique (k, iq) so qgm_q(k - xkq + G) is computed ONCE and shared across ALL B, i, m!
             for (int k = 0; k < nks; ++k) {
                 for (int iq = 0; iq < nqs; ++iq) {
                     int ikq = ref.index_xkq[(size_t)iq * nks + k];
                     int ik_occ = ref.index_xk[ikq];
-                    std::vector<int> pb, pk, pi, pikq, pm;
-                    for (int b : b_list) {
-                        for (int m = 0; m < nocc; ++m) {
-                            if (fabs(xocc_h[((size_t)b * nks + ik_occ) * nocc + m]) <= 1e-10) continue;
-                            for (int i = 0; i < nbnd; ++i) {
-                                pb.push_back(b); pk.push_back(k); pi.push_back(i);
-                                pikq.push_back(ikq); pm.push_back(m);
-                            }
-                        }
-                    }
-                    if (pb.empty()) continue;
                     double qx = ref.xk[3 * k + 0] - ref.xkq[3 * ikq + 0];
                     double qy = ref.xk[3 * k + 1] - ref.xkq[3 * ikq + 1];
                     double qz = ref.xk[3 * k + 2] - ref.xkq[3 * ikq + 2];
+                    bool any_pair = false;
+                    for (int b : b_list) {
+                        for (int m = 0; m < nocc; ++m) {
+                            if (fabs(xocc_h[((size_t)b * nks + ik_occ) * nocc + m]) > 1e-10) { any_pair = true; break; }
+                        }
+                        if (any_pair) break;
+                    }
+                    if (!any_pair) continue;
                     k_batched_exx_qgm_q<<<(ngm + 255) / 256, 256>>>(
                         nsp, ngm, nhm, nh_tri, ref.lmaxq, ref.nlx, ref.nqxq, ref.nb_tri, ref.mx_lpl, ref.ap_n1,
                         ref.tpiba, ref.omega, ref.dq, qx, qy, qz, g_d, tvanp_d, nh_d,
                         indv_d, nhtolm_d, lpx_d, lpl_d, ap_d, tab_qrad_d, qgm_q_d);
-                    flush_pairs(pb, pk, pi, pikq, pm, qgm_q_d);
+                    if (use_us_gemm) {
+                        for (int b : b_list) {
+                            std::vector<int> pb, pk, pi, pikq, pm;
+                            for (int m = 0; m < nocc; ++m) {
+                                if (fabs(xocc_h[((size_t)b * nks + ik_occ) * nocc + m]) <= 1e-10) continue;
+                                for (int i = 0; i < nbnd; ++i) {
+                                    pb.push_back(b); pk.push_back(k); pi.push_back(i);
+                                    pikq.push_back(ikq); pm.push_back(m);
+                                }
+                            }
+                            if (pb.empty()) continue;
+                            double tpiba2_b_h = systems[slot_sys[b]].tpiba2;
+                            k_batched_exx_coulomb_fac_q<<<(ngm + 255) / 256, 256>>>(
+                                ngm, ref.nq1, ref.nq2, ref.nq3, ref.x_gamma_extrap,
+                                ref.erfc_scrlen, ref.erf_scrlen, ref.yukawa, ref.gau_scrlen, ref.exxdiv, ref.grid_factor,
+                                tpiba2_b_h, qx, qy, qz,
+                                ref.at[0], ref.at[1], ref.at[2], ref.at[3], ref.at[4], ref.at[5], ref.at[6], ref.at[7], ref.at[8],
+                                g_d, fac_g_d);
+                            long long tot_q = (long long)nat * ngm;
+                            k_batched_exx_build_q_aug<<<(int)((tot_q + 255) / 256), 256>>>(
+                                ngm, nat, nh_tri, qx, qy, qz, g_d, tau_d + (size_t)b * nat * 3,
+                                ityp_d, tvanp_d, nh_d, atom_aofs_d, qgm_q_d, q_aug_d);
+                            flush_pairs(pb, pk, pi, pikq, pm, qgm_q_d, true);
+                        }
+                    } else {
+                        std::vector<int> pb, pk, pi, pikq, pm;
+                        for (int b : b_list) {
+                            for (int m = 0; m < nocc; ++m) {
+                                if (fabs(xocc_h[((size_t)b * nks + ik_occ) * nocc + m]) <= 1e-10) continue;
+                                for (int i = 0; i < nbnd; ++i) {
+                                    pb.push_back(b); pk.push_back(k); pi.push_back(i);
+                                    pikq.push_back(ikq); pm.push_back(m);
+                                }
+                            }
+                        }
+                        if (!pb.empty()) flush_pairs(pb, pk, pi, pikq, pm, qgm_q_d, false);
+                    }
                 }
             }
         }
@@ -4470,7 +6251,7 @@ struct BatchedGPUEngine {
         const int is_hybrid = ref.is_hybrid;
         const int has_gga = (ref.igcx == 3 || ref.igcx == 10 || ref.igcx == 12 || ref.igcx == 8 || ref.igcc == 4 || ref.igcc == 8) ? 1 : 0;
         const int is_pbesol = (ref.igcx == 10 || ref.igcc == 8) ? 1 : 0;
-        const int max_hist = std::max(1, std::min(8, ref.nmix));
+        const int max_hist = std::min(MIX_MAX_HIST, (size_t)ngms * nspin * sizeof(double2) > (20u << 20) ? 18 : std::max(ref.nmix, 20));
 
         // Check max nsym across systems
         int max_nsym = 1;
@@ -4619,6 +6400,40 @@ struct BatchedGPUEngine {
             }
         }
 
+        // Build union XY stick map for smooth grid (nr1s, nr2s, nr3s) across all systems & k-points
+        // so pruned 1D-Z + 2D-XY cuFFT runs on active sticks (~22% of box) for BOTH vloc_psi & sum_band!
+        const int nxy_s = nr1s * nr2s;
+        int n_sticks_s = 0;
+        int* xy_to_stick_d = nullptr;
+        int* stick_xy_d = nullptr;
+        if (nnr_s >= 65536) {
+            std::vector<int> xy_to_stick_h(nxy_s, -1);
+            std::vector<int> stick_xy_h;
+            stick_xy_h.reserve(nxy_s / 3 + 16);
+            int n_scan = shared_k ? 1 : N_total;
+            for (int si = 0; si < n_scan; ++si) {
+                const auto& sys = systems[si];
+                for (int k = 0; k < sys.nks; ++k) {
+                    int npw_k = sys.ngk[k];
+                    const int* idx_k = sys.igk_idx3d.data() + (size_t)k * npwx;
+                    for (int ig = 0; ig < npw_k; ++ig) {
+                        int xy = idx_k[ig] % nxy_s;
+                        if (xy_to_stick_h[xy] < 0) {
+                            xy_to_stick_h[xy] = (int)stick_xy_h.size();
+                            stick_xy_h.push_back(xy);
+                        }
+                    }
+                }
+            }
+            n_sticks_s = (int)stick_xy_h.size();
+            if (n_sticks_s > 0 && n_sticks_s * 4 < nxy_s * 3) {
+                xy_to_stick_d = (int*)d_xy_to_stick.ensure((size_t)nxy_s * sizeof(int));
+                stick_xy_d = (int*)d_stick_xy.ensure((size_t)n_sticks_s * sizeof(int));
+                CUDA_CHECK(cudaMemcpy(xy_to_stick_d, xy_to_stick_h.data(), (size_t)nxy_s * sizeof(int), cudaMemcpyHostToDevice));
+                CUDA_CHECK(cudaMemcpy(stick_xy_d, stick_xy_h.data(), (size_t)n_sticks_s * sizeof(int), cudaMemcpyHostToDevice));
+            }
+        }
+
         // Batched [B, ...] GPU state tensors!
         double2* evc_d = (double2*)d_evc.ensure((size_t)B * nks * nbnd * kdim * sizeof(double2));
         double* vltot_d = (double*)d_vltot.ensure((size_t)B * nnr * sizeof(double));
@@ -4668,8 +6483,11 @@ struct BatchedGPUEngine {
         double2* fcur_d = (double2*)d_fcur.ensure((size_t)B * mix_stride * sizeof(double2));
         double2* fprev_d = (double2*)d_fprev.ensure((size_t)B * mix_stride * sizeof(double2));
         double2* rprev_d = (double2*)d_rprev.ensure((size_t)B * mix_stride * sizeof(double2));
-        double2* df_hist_d = (double2*)d_df_hist.ensure((size_t)B * max_hist * mix_stride * sizeof(double2));
-        double2* dv_hist_d = (double2*)d_dv_hist.ensure((size_t)B * max_hist * mix_stride * sizeof(double2));
+        size_t hist_bytes = (size_t)B * max_hist * nspin * ngms * sizeof(float2);
+        float2* df_hist_d = (float2*)d_df_hist.ensure(hist_bytes);
+        float2* dv_hist_d = (float2*)d_dv_hist.ensure(hist_bytes);
+        double* scale_hist_d = (double*)d_scale_hist.ensure((size_t)B * max_hist * 2 * sizeof(double));
+        double* secant_max_d = (double*)d_secant_max.ensure((size_t)B * 2 * sizeof(double));
         double* dr2_d = (double*)d_dr2.ensure((size_t)B * sizeof(double));
         int* hist_len_d = (int*)d_hist_len.ensure((size_t)B * sizeof(int));
         int* wslot_d = (int*)d_wslot.ensure((size_t)B * sizeof(int));
@@ -4685,6 +6503,7 @@ struct BatchedGPUEngine {
         std::vector<int> slot_hist_len(B, 0);
         std::vector<int> slot_hist_next(B, 0);
         std::vector<double> slot_ethr(B, 1.0e-2);
+        std::vector<double> slot_dr2(B, 1.0);
         std::vector<double> slot_omega(B, ref.omega);
         std::vector<double> slot_tpiba(B, ref.tpiba);
         std::vector<double> slot_tpiba2(B, ref.tpiba2);
@@ -4696,6 +6515,7 @@ struct BatchedGPUEngine {
         std::vector<int> slot_exx_started(B, 0);
         std::vector<int> slot_exx_iter(B, 0);
         std::vector<int> slot_tot_iter(B, 0);
+        std::vector<int> slot_evc_ortho(B, 0);
         std::vector<double> slot_fock0(B, 0.0);
         std::vector<double> slot_fock2(B, 0.0);
         std::vector<std::chrono::steady_clock::time_point> slot_t0(B);
@@ -4720,6 +6540,7 @@ struct BatchedGPUEngine {
             slot_active[b] = 1;
             slot_iter[b] = 0;
             slot_tot_iter[b] = 0;
+            slot_evc_ortho[b] = 0;
             slot_exx_started[b] = 0;
             slot_exx_iter[b] = 0;
             slot_fock0[b] = 0.0;
@@ -4727,6 +6548,7 @@ struct BatchedGPUEngine {
             slot_hist_len[b] = 0;
             slot_hist_next[b] = 0;
             slot_ethr[b] = std::min(1.0e-2, std::max(1.0e-4, 1.0e4 * s.conv_thr));
+            slot_dr2[b] = 1.0;
             slot_omega[b] = s.omega;
             slot_tpiba[b] = s.tpiba;
             slot_tpiba2[b] = s.tpiba2;
@@ -4859,11 +6681,29 @@ struct BatchedGPUEngine {
                     max_diff[0], max_diff[1], max_diff[2], max_diff[3], e0_h, e0_xc);
         }
 
-        // Compute optimal Davidson chunk size C_max fitting comfortably within ~8 GiB scratch
-        size_t per_c_bytes = (size_t)kdim * (6ULL * nbnd) * sizeof(double2)
-                           + (size_t)npwx * std::max(1, nkb) * sizeof(double2)
-                           + (size_t)(2 * nbnd) * (2 * nbnd) * 4ULL * sizeof(double2);
-        int C_max = std::max(1, (int)((8ULL * 1024ULL * 1024ULL * 1024ULL) / std::max(per_c_bytes, (size_t)1)));
+        // Compute optimal Davidson subspace width nvecx and chunk size C_max from actual free GPU VRAM
+        size_t free_mem = 0, total_mem = 0;
+        cudaMemGetInfo(&free_mem, &total_mem);
+        size_t reuse_dav = d_psi.cap + d_hpsi.cap + d_spsi.cap + d_w_dir.cap + d_sw_dir.cap
+                         + d_hw_dir.cap + d_hc.cap + d_vc.cap + d_sc_persist.cap + d_sc_work.cap
+                         + d_gram.cap + d_vkb_c.cap + d_becp.cap + d_ps.cap;
+        size_t dav_budget = std::min(
+            (size_t)(0.55 * (double)(free_mem + reuse_dav)),
+            (size_t)(0.60 * (double)total_mem));
+        dav_budget = std::max(dav_budget, (size_t)(8ULL * 1024ULL * 1024ULL * 1024ULL));
+
+        auto per_c_for = [&](int nvx) -> size_t {
+            size_t n_arr = okvan ? 3ULL : 2ULL;
+            size_t n_w   = okvan ? 2ULL : 1ULL;
+            return (size_t)kdim * (n_arr * (size_t)nvx + n_w * (size_t)nbnd) * sizeof(double2)
+                 + (size_t)npwx * std::max(1, nkb) * sizeof(double2)
+                 + (size_t)nvx * (size_t)nvx * 4ULL * sizeof(double2)
+                 + (size_t)nvx * (size_t)nbnd * 2ULL * sizeof(double2);
+        };
+        int nvecx_want = (nbnd >= 512) ? (2 * nbnd) : (3 * nbnd);
+        int nvecx_cfg = (per_c_for(nvecx_want) <= dav_budget) ? nvecx_want : (2 * nbnd);
+        size_t per_c_bytes = per_c_for(nvecx_cfg);
+        int C_max = std::max(1, (int)(dav_budget / std::max(per_c_bytes, (size_t)1)));
         C_max = std::min(C_max, B * nks);
         C_max = std::min(C_max, 2048);
 
@@ -4886,6 +6726,17 @@ struct BatchedGPUEngine {
         const cuDoubleComplex one = make_cuDoubleComplex(1.0, 0.0);
         const cuDoubleComplex mone = make_cuDoubleComplex(-1.0, 0.0);
         const cuDoubleComplex zero = make_cuDoubleComplex(0.0, 0.0);
+        const bool do_prof = (getenv("VYV_PROFILE") != nullptr && atoi(getenv("VYV_PROFILE")) != 0);
+        double prof_t[12] = {};
+        double prof_vloc_s = 0.0, prof_vnl_s = 0.0;
+        int prof_loew_cnt = 0, prof_gv_cnt = 0;
+        auto pmark = [&](int idx, std::chrono::steady_clock::time_point& tp) {
+            if (!do_prof) return;
+            cudaDeviceSynchronize();
+            auto now = std::chrono::steady_clock::now();
+            prof_t[idx] += std::chrono::duration<double>(now - tp).count();
+            tp = now;
+        };
 
         // ====================================================================
         // MAIN BATCHED-B IN-FLIGHT SCF LOOP
@@ -4908,8 +6759,9 @@ struct BatchedGPUEngine {
             sync_slot_meta();
 
             // ----------------------------------------------------------------
-            // STEP A: Batched Davidson Eigensolver across ALL active (b, k)
+            // STEP A: Batched Growing-Subspace Orthonormal Davidson across ALL active (b, k)
             // ----------------------------------------------------------------
+            bool any_fp32_vloc_iter = false;
             for (int c0 = 0; c0 < M_total; c0 += C_max) {
                 int C = std::min(C_max, M_total - c0);
                 int* chunk_b_d = (int*)d_chunk_b.ensure((size_t)C * sizeof(int));
@@ -4917,7 +6769,7 @@ struct BatchedGPUEngine {
                 CUDA_CHECK(cudaMemcpy(chunk_b_d, all_cb.data() + c0, (size_t)C * sizeof(int), cudaMemcpyHostToDevice));
                 CUDA_CHECK(cudaMemcpy(chunk_k_d, all_ck.data() + c0, (size_t)C * sizeof(int), cudaMemcpyHostToDevice));
 
-                int nvecx = 2 * nbnd;
+                int nvecx = nvecx_cfg;
                 double2* psi_d = (double2*)d_psi.ensure((size_t)C * nvecx * kdim * sizeof(double2));
                 double2* hpsi_d = (double2*)d_hpsi.ensure((size_t)C * nvecx * kdim * sizeof(double2));
                 double2* spsi_d = okvan ? (double2*)d_spsi.ensure((size_t)C * nvecx * kdim * sizeof(double2)) : nullptr;
@@ -4927,12 +6779,22 @@ struct BatchedGPUEngine {
                 double2* vkb_c_d = (nkb > 0) ? (double2*)d_vkb_c.ensure((size_t)C * nkb * npwx * sizeof(double2)) : nullptr;
                 double* hdiag_d = (double*)d_hdiag_c.ensure((size_t)C * kdim * sizeof(double));
                 double* sdiag_d = okvan ? (double*)d_sdiag_c.ensure((size_t)C * kdim * sizeof(double)) : nullptr;
-                double2* hc_d = (double2*)d_hc.ensure((size_t)C * nvecx * nvecx * sizeof(double2));
-                double2* gram_d = (double2*)d_gram.ensure((size_t)C * nbnd * nbnd * sizeof(double2));
+                double2* hc_work_d = (double2*)d_hc.ensure((size_t)C * nvecx * nvecx * sizeof(double2));
+                double2* hc_persist_d = (double2*)d_vc.ensure((size_t)C * nvecx * nvecx * sizeof(double2));
+                double2* sc_work_d = (double2*)d_sc_work.ensure((size_t)C * nvecx * nvecx * sizeof(double2));
+                double2* sc_persist_d = (double2*)d_sc_persist.ensure((size_t)C * nvecx * nvecx * sizeof(double2));
+                double2* gram_d = (double2*)d_gram.ensure((size_t)C * std::max((size_t)nvecx * nbnd, (size_t)nbnd * nbnd) * sizeof(double2));
+                double2* v_uc_neg_d = (double2*)d_hw_dir.ensure((size_t)C * nvecx * nbnd * sizeof(double2));
                 double* ew_d = (double*)d_ew.ensure((size_t)C * nvecx * sizeof(double));
+                double* gram_ew_d = (double*)d_gram_ew.ensure((size_t)C * nbnd * sizeof(double));
+                double* ew_prev_d = (double*)d_ew_prev.ensure((size_t)C * nbnd * sizeof(double));
                 int* conv_d = (int*)d_conv_flag.ensure((size_t)C * nbnd * sizeof(int));
+                int* conv_mask_d = (int*)d_conv_mask.ensure((size_t)C * nbnd * sizeof(int));
                 int* valid_d = (int*)d_valid_mask.ensure((size_t)C * nbnd * sizeof(int));
-                int* unconv_d = (int*)d_tot_unconv.ensure(sizeof(int));
+                int* valid_all_d = (int*)d_valid_all.ensure((size_t)C * nvecx * sizeof(int));
+                int* unconv_per_c_d = (int*)d_tot_unconv.ensure((size_t)C * sizeof(int));
+                auto tp = std::chrono::steady_clock::now();
+                if (do_prof) { cudaDeviceSynchronize(); tp = std::chrono::steady_clock::now(); }
 
                 // Build VKB[C] from compact vkb_sp + tau[b]
                 if (nkb > 0) {
@@ -4967,15 +6829,37 @@ struct BatchedGPUEngine {
                     }
                 }
 
-                // Safe early-iter FP32 vloc FFTs while ALL active slots in chunk have ethr > 3e-5 and !exx_started
-                double min_ethr_chunk = 1.0;
+                // Early-SCF FP32 vloc FFTs & Ozaki-II / Split-FP16 Tensor Core GEMMs (exact pw.x schedule!)
+                double min_ethr_chunk = 1.0, min_dr2_chunk = 1.0;
                 bool any_exx_chunk = false;
+                bool all_evc_ortho_chunk = (!okvan);
                 for (int c = 0; c < C; ++c) {
                     int b_c = all_cb[c0 + c];
                     min_ethr_chunk = std::min(min_ethr_chunk, slot_ethr[b_c]);
+                    min_dr2_chunk = std::min(min_dr2_chunk, slot_dr2[b_c]);
                     if (slot_exx_started[b_c]) any_exx_chunk = true;
+                    if (!slot_evc_ortho[b_c]) all_evc_ortho_chunk = false;
                 }
-                int use_fp32_vloc = (!any_exx_chunk && min_ethr_chunk > 3.0e-5) ? 1 : 0;
+                int use_fp32_vloc = (!any_exx_chunk && min_ethr_chunk > 2.0e-5 && min_dr2_chunk > 1.0e-6) ? 1 : 0;
+                int use_fp32_eig = (!any_exx_chunk && !okvan && min_dr2_chunk > 1.0e-3 && min_ethr_chunk > 1.0e-4) ? 1 : 0;
+                int mm_ovlp = 0, mm_rot = 0, mm_search = 0, mm_vnl_cn = 0, mm_vnl_nn = 0;
+                if (!any_exx_chunk && !okvan) {
+                    if (min_dr2_chunk > 1.0e-2 && min_ethr_chunk > 1.0e-4) mm_search = 3;
+                    else if (min_dr2_chunk > 1.0e-4 && min_ethr_chunk > 1.0e-8) mm_search = 4;
+                    if (min_dr2_chunk > 1.0e-3) {
+                        mm_ovlp = 5;
+                        mm_rot = 4;
+                        mm_vnl_cn = 5;
+                        mm_vnl_nn = 4;
+                    } else if (min_dr2_chunk > 1.0e-6) {
+                        mm_ovlp = 6;
+                        mm_rot = 0;
+                        mm_vnl_cn = 6;
+                        mm_vnl_nn = 0;
+                    }
+                }
+                if (use_fp32_vloc || use_fp32_eig || mm_ovlp != 0 || mm_rot != 0 || mm_vnl_cn != 0 || mm_vnl_nn != 0) any_fp32_vloc_iter = true;
+                pmark(0, tp);
 
                 // Initial H|psi> (and S|psi> for USPP, and ACE -Xi Xi^H psi for Hybrid EXX) for all C * nbnd
                 batched_h_psi(
@@ -4985,76 +6869,98 @@ struct BatchedGPUEngine {
                     vrs_in_d, ityp_d, nh_d, ofs_d, vkb_c_d, deeq_nc_d, deeq_d,
                     psi_d, hpsi_d, nullptr, use_fp32_vloc,
                     spsi_d, lspinorb, tvanp_d, qq_nt_d, qq_so_d,
-                    any_exx_chunk ? xi_c_d : nullptr, any_exx_chunk ? nbnd : 0);
+                    any_exx_chunk ? xi_c_d : nullptr, any_exx_chunk ? nbnd : 0,
+                    mm_vnl_cn, mm_vnl_nn,
+                    do_prof ? &prof_vloc_s : nullptr, do_prof ? &prof_vnl_s : nullptr,
+                    xy_to_stick_d, stick_xy_d, n_sticks_s);
+                pmark(1, tp);
 
-                // For USPP: S-orthonormalize initial psi[:, 0:nbnd] so displaced templates satisfy psi^H S psi = I!
-                if (okvan) {
-                    CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                        cublas, CUBLAS_OP_C, CUBLAS_OP_N, nbnd, nbnd, kdim,
+                // Step 0 Rayleigh-Ritz: skip Sc + Zpotrf when NC evc is already exact-FP64 orthonormal!
+                batched_zgemm(
+                    CUBLAS_OP_C, CUBLAS_OP_N, nbnd, nbnd, kdim,
+                    &one, (cuDoubleComplex*)psi_d, kdim, (long long)nvecx * kdim,
+                    (cuDoubleComplex*)hpsi_d, kdim, (long long)nvecx * kdim,
+                    &zero, (cuDoubleComplex*)hc_work_d, nbnd, (long long)nbnd * nbnd, C, mm_ovlp);
+                k_batched_sanitize_hc<<<(int)(((long long)C * nbnd * nbnd + 255) / 256), 256>>>(
+                    C, nbnd, nbnd, nullptr, hc_work_d);
+                if (all_evc_ortho_chunk && mm_rot == 0 && !use_fp32_eig) {
+                    batched_zheev(C, nbnd, hc_work_d, ew_d, 0);
+                } else {
+                    batched_zgemm(
+                        CUBLAS_OP_C, CUBLAS_OP_N, nbnd, nbnd, kdim,
                         &one, (cuDoubleComplex*)psi_d, kdim, (long long)nvecx * kdim,
-                        (cuDoubleComplex*)spsi_d, kdim, (long long)nvecx * kdim,
-                        &zero, (cuDoubleComplex*)gram_d, nbnd, (long long)nbnd * nbnd, C));
+                        (cuDoubleComplex*)(okvan ? spsi_d : psi_d), kdim, (long long)nvecx * kdim,
+                        &zero, (cuDoubleComplex*)sc_work_d, nbnd, (long long)nbnd * nbnd, C, mm_ovlp);
                     k_batched_sanitize_hc<<<(int)(((long long)C * nbnd * nbnd + 255) / 256), 256>>>(
-                        C, nbnd, nbnd, nullptr, gram_d);
-                    batched_zheev(C, nbnd, gram_d, ew_d);
-                    k_batched_gram_invsqrt<<<(int)(((long long)C * nbnd * nbnd + 255) / 256), 256>>>(
-                        C, nbnd, ew_d, gram_d, valid_d);
-                    // Rotate psi, hpsi, spsi by X = U * Lambda^{-1/2}
-                    for (double2* arr : {psi_d, hpsi_d, spsi_d}) {
-                        CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                            cublas, CUBLAS_OP_N, CUBLAS_OP_N, kdim, nbnd, nbnd,
-                            &one, (cuDoubleComplex*)arr, kdim, (long long)nvecx * kdim,
-                            (cuDoubleComplex*)gram_d, nbnd, (long long)nbnd * nbnd,
-                            &zero, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim, C));
-                        k_batched_copy_cols<<<(int)(((long long)C * nbnd * kdim + 255) / 256), 256>>>(
-                            C, nbnd, kdim, w_dir_d, nbnd, 0, arr, nvecx, 0);
+                        C, nbnd, nbnd, nullptr, sc_work_d);
+                    if (!batched_zhegv(C, nbnd, nbnd, hc_work_d, sc_work_d, ew_d, use_fp32_eig)) {
+                        batched_zgemm(
+                            CUBLAS_OP_C, CUBLAS_OP_N, nbnd, nbnd, kdim,
+                            &one, (cuDoubleComplex*)psi_d, kdim, (long long)nvecx * kdim,
+                            (cuDoubleComplex*)hpsi_d, kdim, (long long)nvecx * kdim,
+                            &zero, (cuDoubleComplex*)hc_work_d, nbnd, (long long)nbnd * nbnd, C);
+                        batched_zgemm(
+                            CUBLAS_OP_C, CUBLAS_OP_N, nbnd, nbnd, kdim,
+                            &one, (cuDoubleComplex*)psi_d, kdim, (long long)nvecx * kdim,
+                            (cuDoubleComplex*)(okvan ? spsi_d : psi_d), kdim, (long long)nvecx * kdim,
+                            &zero, (cuDoubleComplex*)sc_work_d, nbnd, (long long)nbnd * nbnd, C);
+                        k_batched_sanitize_hc<<<(int)(((long long)C * nbnd * nbnd + 255) / 256), 256>>>(
+                            C, nbnd, nbnd, nullptr, hc_work_d);
+                        k_batched_sanitize_hc<<<(int)(((long long)C * nbnd * nbnd + 255) / 256), 256>>>(
+                            C, nbnd, nbnd, nullptr, sc_work_d);
+                        batched_zhegv_loewdin(C, nbnd, hc_work_d, sc_work_d, ew_d);
                     }
                 }
 
-                // Step 0 Rayleigh-Ritz: Hc = psi^H @ hpsi (nbnd x nbnd, batchCount = C)
-                CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                    cublas, CUBLAS_OP_C, CUBLAS_OP_N, nbnd, nbnd, kdim,
-                    &one, (cuDoubleComplex*)psi_d, kdim, (long long)nvecx * kdim,
-                    (cuDoubleComplex*)hpsi_d, kdim, (long long)nvecx * kdim,
-                    &zero, (cuDoubleComplex*)hc_d, nbnd, (long long)nbnd * nbnd, C));
-                k_batched_sanitize_hc<<<(int)(((long long)C * nbnd * nbnd + 255) / 256), 256>>>(
-                    C, nbnd, nbnd, nullptr, hc_d);
-                batched_zheev(C, nbnd, hc_d, ew_d);
-
-                // Rotate psi[:,0:nbnd], hpsi[:,0:nbnd] (and spsi[:,0:nbnd] if USPP) into Ritz basis
+                // Rotate psi[:,0:nbnd], hpsi[:,0:nbnd] (and spsi[:,0:nbnd] if USPP) into Step-0 Ritz basis
                 for (double2* arr : {psi_d, hpsi_d, spsi_d}) {
                     if (!arr) continue;
-                    CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                        cublas, CUBLAS_OP_N, CUBLAS_OP_N, kdim, nbnd, nbnd,
+                    batched_zgemm(
+                        CUBLAS_OP_N, CUBLAS_OP_N, kdim, nbnd, nbnd,
                         &one, (cuDoubleComplex*)arr, kdim, (long long)nvecx * kdim,
-                        (cuDoubleComplex*)hc_d, nbnd, (long long)nbnd * nbnd,
-                        &zero, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim, C));
+                        (cuDoubleComplex*)hc_work_d, nbnd, (long long)nbnd * nbnd,
+                        &zero, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim, C, mm_rot);
                     k_batched_copy_cols<<<(int)(((long long)C * nbnd * kdim + 255) / 256), 256>>>(
                         C, nbnd, kdim, w_dir_d, nbnd, 0, arr, nvecx, 0);
                 }
 
-                // Block Davidson(2) Krylov iterations with COMPACT m_max & BATCHED eviction of converged (b,k)!
+                // Initialize persistent Hc[0:nbnd, 0:nbnd] = diag(ew), Sc[0:nbnd, 0:nbnd] = I, valid_all[0:nbnd] = 1
+                k_batched_hc_init_diag<<<(int)(((long long)C * nbnd * nbnd + 255) / 256), 256>>>(
+                    C, nbnd, nvecx, nbnd, ew_d, hc_persist_d);
+                k_batched_sc_init_eye<<<(int)(((long long)C * nbnd * nbnd + 255) / 256), 256>>>(
+                    C, nbnd, nvecx, sc_persist_d);
+                k_batched_set_valid_range<<<(C * nbnd + 255) / 256, 256>>>(C, 0, nbnd, nvecx, nullptr, valid_all_d);
+                pmark(2, tp);
+
+                // Growing-Subspace Orthonormal Davidson with Incremental Hc, Cholesky Ortho & Batched Eviction!
                 std::vector<int> act_cb(all_cb.begin() + c0, all_cb.begin() + c0 + C);
                 std::vector<int> act_ck(all_ck.begin() + c0, all_ck.begin() + c0 + C);
                 int C_act = C;
+                int nbase = nbnd;
                 int cur_ew_stride = nbnd;
-                int* unconv_per_c_d = (int*)d_tot_unconv.ensure((size_t)C * sizeof(int));
+                bool basis_is_ritz = true;
 
                 const int max_dav_iter = 20;
                 int dav_done_k = 0;
                 int last_unconv = 0;
+
                 for (int kter = 0; kter < max_dav_iter && C_act > 0; ++kter) {
-                    CUDA_CHECK(cudaMemset(unconv_per_c_d, 0, (size_t)C_act * sizeof(int)));
-                    k_batched_dav_residual_precond_compact<<<C_act * nbnd, 256>>>(
-                        C_act, nbnd, npwx, npol, nvecx, chunk_b_d, chunk_k_d, ngk_d, nks,
-                        ethr_d, nocc_d, ew_d, cur_ew_stride, hdiag_d, sdiag_d,
-                        okvan ? spsi_d : psi_d, hpsi_d,
-                        w_dir_d, unconv_per_c_d, conv_d);
+                    if (basis_is_ritz) {
+                        CUDA_CHECK(cudaMemset(unconv_per_c_d, 0, (size_t)C_act * sizeof(int)));
+                        k_batched_dav_residual_precond_compact<<<C_act * nbnd, 256>>>(
+                            C_act, nbnd, npwx, npol, nvecx, chunk_b_d, chunk_k_d, ngk_d, nks,
+                            ethr_d, nocc_d, ew_d, cur_ew_stride, nullptr, hdiag_d, sdiag_d,
+                            okvan ? spsi_d : psi_d, hpsi_d,
+                            w_dir_d, unconv_per_c_d, conv_d);
+                    } else {
+                        k_batched_dav_check_ew_conv<<<(C_act + 255) / 256, 256>>>(
+                            C_act, nbnd, nbase, chunk_b_d, ethr_d, nocc_d,
+                            ew_d, ew_prev_d, unconv_per_c_d, conv_d);
+                    }
 
                     std::vector<int> uc_h(C_act);
                     CUDA_CHECK(cudaMemcpy(uc_h.data(), unconv_per_c_d, (size_t)C_act * sizeof(int), cudaMemcpyDeviceToHost));
 
-                    // Evict any converged c (uc_h[c] == 0) immediately, all in one kernel!
                     int tot_uc = 0;
                     int m_max = 0;
                     std::vector<int> done_list;
@@ -5065,27 +6971,41 @@ struct BatchedGPUEngine {
                     last_unconv = tot_uc;
 
                     if (!done_list.empty()) {
-                        // Copy out converged evc & eigenvalues before swapping!
                         std::vector<double> ew_tmp((size_t)C_act * cur_ew_stride);
                         CUDA_CHECK(cudaMemcpy(ew_tmp.data(), ew_d, ew_tmp.size() * sizeof(double), cudaMemcpyDeviceToHost));
                         int n_done = (int)done_list.size();
-                        std::vector<int> evict(3 * (size_t)n_done);  // [c | b | k]
-                        for (int i = 0; i < n_done; ++i) {
-                            int c = done_list[i], b = act_cb[c], k = act_ck[c];
-                            evict[i] = c;
-                            evict[n_done + i] = b;
-                            evict[2 * n_done + i] = k;
-                            std::copy_n(ew_tmp.data() + (size_t)c * cur_ew_stride, nbnd,
-                                        et_all_h.data() + ((size_t)b * nks + k) * nbnd);
+                        if (basis_is_ritz) {
+                            std::vector<int> evict(3 * (size_t)n_done);
+                            for (int i = 0; i < n_done; ++i) {
+                                int c = done_list[i], b = act_cb[c], k = act_ck[c];
+                                evict[i] = c;
+                                evict[n_done + i] = b;
+                                evict[2 * n_done + i] = k;
+                                std::copy_n(ew_tmp.data() + (size_t)c * cur_ew_stride, nbnd,
+                                            et_all_h.data() + ((size_t)b * nks + k) * nbnd);
+                            }
+                            int* evict_d = (int*)d_evict.ensure((size_t)3 * C * sizeof(int));
+                            CUDA_CHECK(cudaMemcpy(evict_d, evict.data(), evict.size() * sizeof(int), cudaMemcpyHostToDevice));
+                            k_batched_evc_transfer<<<(int)(((long long)n_done * nbnd * kdim + 255) / 256), 256>>>(
+                                n_done, nbnd, kdim, nvecx, nks, 1, evict_d + n_done, evict_d + 2 * n_done,
+                                evc_d, psi_d, evict_d);
+                        } else {
+                            // Converged chunk in growing subspace: rotate ONLY psi -> evc directly (no hpsi/spsi rotation!)
+                            for (int i = 0; i < n_done; ++i) {
+                                int c = done_list[i], b = act_cb[c], k = act_ck[c];
+                                std::copy_n(ew_tmp.data() + (size_t)c * cur_ew_stride, nbnd,
+                                            et_all_h.data() + ((size_t)b * nks + k) * nbnd);
+                                const cuDoubleComplex* psi_c = (const cuDoubleComplex*)(psi_d + (size_t)c * nvecx * kdim);
+                                const cuDoubleComplex* v_c = (const cuDoubleComplex*)(hc_work_d + (size_t)c * nbase * nbase);
+                                cuDoubleComplex* evc_bk = (cuDoubleComplex*)(evc_d + (size_t)(b * nks + k) * nbnd * kdim);
+                                batched_zgemm(
+                                    CUBLAS_OP_N, CUBLAS_OP_N, kdim, nbnd, nbase,
+                                    &one, psi_c, kdim, 0, v_c, nbase, 0, &zero, evc_bk, kdim, 0, 1, mm_rot);
+                            }
                         }
-                        int* evict_d = (int*)d_evict.ensure((size_t)3 * C * sizeof(int));
-                        CUDA_CHECK(cudaMemcpy(evict_d, evict.data(), evict.size() * sizeof(int), cudaMemcpyHostToDevice));
-                        k_batched_evc_transfer<<<(int)(((long long)n_done * nbnd * kdim + 255) / 256), 256>>>(
-                            n_done, nbnd, kdim, nvecx, nks, 1, evict_d + n_done, evict_d + 2 * n_done,
-                            evc_d, psi_d, evict_d);
                         if (tot_uc == 0) { C_act = 0; break; }
 
-                        // Compact survivors into [0..new_C-1]: tail survivors fill the evicted holes
+                        // Compact survivors into [0..new_C-1]
                         int new_C = C_act - n_done;
                         std::vector<int> mv_src, mv_dst;
                         for (int c = new_C; c < C_act; ++c) if (uc_h[c] != 0) mv_src.push_back(c);
@@ -5097,12 +7017,17 @@ struct BatchedGPUEngine {
                                 act_ck[mv_dst[i]] = act_ck[mv_src[i]];
                                 uc_h[mv_dst[i]] = uc_h[mv_src[i]];
                             }
+                            int* evict_d = (int*)d_evict.ensure((size_t)3 * C * sizeof(int));
                             CUDA_CHECK(cudaMemcpy(evict_d, mv_src.data(), (size_t)n_mv * sizeof(int), cudaMemcpyHostToDevice));
                             CUDA_CHECK(cudaMemcpy(evict_d + n_mv, mv_dst.data(), (size_t)n_mv * sizeof(int), cudaMemcpyHostToDevice));
-                            long long mv_n = std::max((long long)nbnd * kdim, (long long)nkb * npwx);
-                            k_batched_move_chunk_slots<<<(int)((n_mv * mv_n + 255) / 256), 256>>>(
-                                n_mv, mv_n, evict_d, evict_d + n_mv, nbnd, kdim, nvecx, npwx, nkb, cur_ew_stride,
-                                psi_d, hpsi_d, spsi_d, w_dir_d, xi_c_d, hdiag_d, sdiag_d, vkb_c_d, ew_d);
+                            long long mv_n = std::max({(long long)nbase * kdim, (long long)nkb * npwx, (long long)nbase * nvecx});
+                            k_batched_move_chunk_slots_grow<<<(int)((n_mv * mv_n + 255) / 256), 256>>>(
+                                n_mv, mv_n, evict_d, evict_d + n_mv,
+                                nbnd, nbase, kdim, nvecx, npwx, nkb, cur_ew_stride,
+                                basis_is_ritz ? 0 : 1, basis_is_ritz ? 1 : 0,
+                                psi_d, hpsi_d, spsi_d, w_dir_d, xi_c_d,
+                                hc_persist_d, sc_persist_d, hc_work_d, valid_all_d, conv_d, conv_mask_d,
+                                hdiag_d, sdiag_d, vkb_c_d, ew_d, ew_prev_d);
                         }
                         C_act = new_C;
                         CUDA_CHECK(cudaMemcpy(chunk_b_d, act_cb.data(), (size_t)C_act * sizeof(int), cudaMemcpyHostToDevice));
@@ -5111,106 +7036,143 @@ struct BatchedGPUEngine {
                     }
                     if (C_act == 0 || m_max == 0) break;
                     dav_done_k = kter + 1;
+                    pmark(3, tp);
 
-                    // All GEMMs & eigensolves now use COMPACT width m_max (<= nbnd) and n_sub = nbnd + m_max!
-                    int n_sub = nbnd + m_max;
-
-                    // Batched CGS2 orthonormalization of w_dir[0..m_max-1] against psi[:, 0:nbnd]
-                    // For USPP: (S*psi)^H @ w = psi^H S w (exact S-orthogonalization without extra S*w!)
-                    const double2* orth_ref_d = okvan ? spsi_d : psi_d;
-                    for (int pass = 0; pass < 2; ++pass) {
-                        CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                            cublas, CUBLAS_OP_C, CUBLAS_OP_N, nbnd, m_max, kdim,
-                            &one, (const cuDoubleComplex*)orth_ref_d, kdim, (long long)nvecx * kdim,
-                            (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim,
-                            &zero, (cuDoubleComplex*)gram_d, nbnd, (long long)nbnd * m_max, C_act));
-                        CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                            cublas, CUBLAS_OP_N, CUBLAS_OP_N, kdim, m_max, nbnd,
-                            &mone, (cuDoubleComplex*)psi_d, kdim, (long long)nvecx * kdim,
-                            (cuDoubleComplex*)gram_d, nbnd, (long long)nbnd * m_max,
-                            &one, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim, C_act));
+                    // If growing subspace doesn't have room for m_max new vectors, refresh to nbnd Ritz vectors!
+                    if (!basis_is_ritz) {
+                        if (nbase + m_max > nvecx) {
+                            for (double2* arr : {psi_d, hpsi_d, spsi_d}) {
+                                if (!arr) continue;
+                                batched_zgemm(
+                                    CUBLAS_OP_N, CUBLAS_OP_N, kdim, nbnd, nbase,
+                                    &one, (cuDoubleComplex*)arr, kdim, (long long)nvecx * kdim,
+                                    (cuDoubleComplex*)hc_work_d, nbase, (long long)nbase * nbase,
+                                    &zero, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim, C_act, mm_rot);
+                                k_batched_copy_cols<<<(int)(((long long)C_act * nbnd * kdim + 255) / 256), 256>>>(
+                                    C_act, nbnd, kdim, w_dir_d, nbnd, 0, arr, nvecx, 0);
+                            }
+                            k_batched_hc_init_diag<<<(int)(((long long)C_act * nbnd * nbnd + 255) / 256), 256>>>(
+                                C_act, nbnd, nvecx, cur_ew_stride, ew_d, hc_persist_d);
+                            k_batched_sc_init_eye<<<(int)(((long long)C_act * nbnd * nbnd + 255) / 256), 256>>>(
+                                C_act, nbnd, nvecx, sc_persist_d);
+                            k_batched_set_valid_range<<<(C_act * nbnd + 255) / 256, 256>>>(
+                                C_act, 0, nbnd, nvecx, nullptr, valid_all_d);
+                            nbase = nbnd;
+                            basis_is_ritz = true;
+                            k_batched_dav_refresh_res<<<C_act * m_max, 256>>>(
+                                C_act, m_max, nbnd, npwx, npol, nvecx,
+                                chunk_b_d, chunk_k_d, ngk_d, nks,
+                                unconv_per_c_d, conv_d, ew_d, cur_ew_stride, hdiag_d, sdiag_d,
+                                okvan ? spsi_d : psi_d, hpsi_d, w_dir_d);
+                        } else {
+                            // Form residuals ONLY for the m_max unconverged bands:
+                            // w_dir[:, 0:m_max] = hpsi[:, 0:nbase] @ V_uc + spsi[:, 0:nbase] @ (-ew * V_uc)
+                            k_batched_dav_pack_v_uc<<<(int)(((long long)C_act * m_max * nbase + 255) / 256), 256>>>(
+                                C_act, nbnd, nbase, m_max, unconv_per_c_d, conv_d, ew_d, hc_work_d, gram_d, v_uc_neg_d);
+                            batched_zgemm(
+                                CUBLAS_OP_N, CUBLAS_OP_N, kdim, m_max, nbase,
+                                &one, (cuDoubleComplex*)hpsi_d, kdim, (long long)nvecx * kdim,
+                                (cuDoubleComplex*)gram_d, nbase, (long long)nbase * m_max,
+                                &zero, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim, C_act, mm_search);
+                            batched_zgemm(
+                                CUBLAS_OP_N, CUBLAS_OP_N, kdim, m_max, nbase,
+                                &one, (cuDoubleComplex*)(okvan ? spsi_d : psi_d), kdim, (long long)nvecx * kdim,
+                                (cuDoubleComplex*)v_uc_neg_d, nbase, (long long)nbase * m_max,
+                                &one, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim, C_act, mm_search);
+                            k_batched_dav_precond_w<<<C_act * m_max, 256>>>(
+                                C_act, m_max, nbnd, npwx, npol, nbnd,
+                                chunk_b_d, chunk_k_d, ngk_d, nks,
+                                unconv_per_c_d, conv_d, ew_d, cur_ew_stride, hdiag_d, sdiag_d, w_dir_d);
+                        }
                     }
 
-                    // For USPP: compute sw_dir = S @ w_dir once for S-norm & S-Gram!
-                    if (okvan) {
-                        batched_s_psi(
-                            C_act, m_max, 0, nbnd, npwx, npol, nkb, nhm, nat, lspinorb,
-                            ityp_d, tvanp_d, nh_d, ofs_d, vkb_c_d, qq_nt_d, qq_so_d,
-                            w_dir_d, sw_dir_d);
-                    }
+                    const int m_blk = m_max;
+                    const int n_sub = nbase + m_blk;
+                    pmark(4, tp);
 
-                    // Re-normalize surviving W[0..m_max-1] columns (and SW for USPP)
-                    k_batched_renorm_w<<<C_act * m_max, 256>>>(
-                        C_act, m_max, nbnd, kdim, unconv_per_c_d, w_dir_d, sw_dir_d);
-
-                    // Compact m_max x m_max Gram eigendecomp: G = W^H W (NC) or G = W^H (SW) (USPP)
-                    CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                        cublas, CUBLAS_OP_C, CUBLAS_OP_N, m_max, m_max, kdim,
-                        &one, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim,
-                        (cuDoubleComplex*)(okvan ? sw_dir_d : w_dir_d), kdim, (long long)nbnd * kdim,
-                        &zero, (cuDoubleComplex*)gram_d, m_max, (long long)m_max * m_max, C_act));
-                    k_batched_sanitize_hc<<<(int)(((long long)C_act * m_max * m_max + 255) / 256), 256>>>(
-                        C_act, m_max, m_max, nullptr, gram_d);
-                    batched_zheev(C_act, m_max, gram_d, ew_d);
-                    k_batched_gram_invsqrt<<<(int)(((long long)C_act * m_max * m_max + 255) / 256), 256>>>(
-                        C_act, m_max, ew_d, gram_d, valid_d);
-
-                    std::vector<int> valid_h((size_t)C_act * m_max);
+                    // QE cegterg-style generalized Davidson: normalize w_dir directly into psi[:, nbase:n_sub]
+                    // (ZERO CGS GEMMs, ZERO Ztrsm! Non-orthogonality handled exactly by Sc = psi^H S psi!)
+                    std::vector<int> valid_h((size_t)C_act * m_blk, 0);
+                    k_batched_renorm_w_to_psi<<<C_act * m_blk, 256>>>(
+                        C_act, m_blk, nbnd, nvecx, nbase, kdim, unconv_per_c_d, w_dir_d, psi_d, valid_d);
                     CUDA_CHECK(cudaMemcpy(valid_h.data(), valid_d, valid_h.size() * sizeof(int), cudaMemcpyDeviceToHost));
 
-                    // psi[:, nbnd : nbnd + m_max] = w_dir[:, 0:m_max] @ gram_invsqrt
-                    CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                        cublas, CUBLAS_OP_N, CUBLAS_OP_N, kdim, m_max, m_max,
-                        &one, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim,
-                        (cuDoubleComplex*)gram_d, m_max, (long long)m_max * m_max,
-                        &zero, (cuDoubleComplex*)(psi_d + (size_t)nbnd * kdim), kdim, (long long)nvecx * kdim, C_act));
-                    if (okvan) {
-                        CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                            cublas, CUBLAS_OP_N, CUBLAS_OP_N, kdim, m_max, m_max,
-                            &one, (cuDoubleComplex*)sw_dir_d, kdim, (long long)nbnd * kdim,
-                            (cuDoubleComplex*)gram_d, m_max, (long long)m_max * m_max,
-                            &zero, (cuDoubleComplex*)(spsi_d + (size_t)nbnd * kdim), kdim, (long long)nvecx * kdim, C_act));
-                    }
-
-                    // Batched H|W> on ONLY C_act * m_max columns (with FFTs compacted to valid_h)!
+                    pmark(5, tp);
+                    // Batched H (and S for USPP, reusing becp!) on ONLY the C_act * m_blk new columns at offset nbase!
                     batched_h_psi(
-                        C_act, m_max, nbnd, nvecx, nr1s, nr2s, nr3s, nnr_s,
+                        C_act, m_blk, nbase, nvecx, nr1s, nr2s, nr3s, nnr_s,
                         npwx, npol, nspin, domag, nkb, nhm, nat, nks, shared_k,
                         chunk_b_d, chunk_k_d, ngk_d, isk_d, igk_idx3d_d, g2kin_d,
                         vrs_in_d, ityp_d, nh_d, ofs_d, vkb_c_d, deeq_nc_d, deeq_d,
                         psi_d, hpsi_d, valid_h.data(), use_fp32_vloc,
-                        nullptr, 0, nullptr, nullptr, nullptr,
-                        any_exx_chunk ? xi_c_d : nullptr, any_exx_chunk ? nbnd : 0);
+                        okvan ? spsi_d : nullptr, lspinorb, tvanp_d, qq_nt_d, qq_so_d,
+                        any_exx_chunk ? xi_c_d : nullptr, any_exx_chunk ? nbnd : 0,
+                        mm_vnl_cn, mm_vnl_nn,
+                        do_prof ? &prof_vloc_s : nullptr, do_prof ? &prof_vnl_s : nullptr,
+                        xy_to_stick_d, stick_xy_d, n_sticks_s);
+                    pmark(6, tp);
 
-                    // Compact Subspace Hamiltonian Hc (n_sub x n_sub, batchCount = C_act)
-                    CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                        cublas, CUBLAS_OP_C, CUBLAS_OP_N, n_sub, n_sub, kdim,
+                    // Incremental Hc & Sc strips: ONLY 2 OP_C GEMMs (ideal for Ozaki-II INT8 CRT)!
+                    k_batched_set_valid_range<<<(C_act * m_blk + 255) / 256, 256>>>(
+                        C_act, nbase, m_blk, nvecx, valid_d, valid_all_d);
+
+                    batched_zgemm(
+                        CUBLAS_OP_C, CUBLAS_OP_N, n_sub, m_blk, kdim,
                         &one, (cuDoubleComplex*)psi_d, kdim, (long long)nvecx * kdim,
-                        (cuDoubleComplex*)hpsi_d, kdim, (long long)nvecx * kdim,
-                        &zero, (cuDoubleComplex*)hc_d, n_sub, (long long)n_sub * n_sub, C_act));
-                    k_batched_sanitize_hc<<<(int)(((long long)C_act * n_sub * n_sub + 255) / 256), 256>>>(
-                        C_act, n_sub, nbnd, valid_d, hc_d);
-                    batched_zheev(C_act, n_sub, hc_d, ew_d);
-                    cur_ew_stride = n_sub;
+                        (cuDoubleComplex*)(hpsi_d + (size_t)nbase * kdim), kdim, (long long)nvecx * kdim,
+                        &zero, (cuDoubleComplex*)gram_d, n_sub, (long long)n_sub * m_blk, C_act, mm_ovlp);
+                    k_batched_hc_insert_strip<<<(int)(((long long)C_act * n_sub * m_blk + 255) / 256), 256>>>(
+                        C_act, nbase, m_blk, nvecx, valid_all_d, gram_d, hc_persist_d, 1.0e4, 1.0);
 
-                    // Ritz update: psi, hpsi (and spsi for USPP) = [0:n_sub] @ V[:, 0:nbnd]
-                    for (double2* arr : {psi_d, hpsi_d, spsi_d}) {
-                        if (!arr) continue;
-                        CUBLAS_CHECK_VOID(cublasZgemmStridedBatched(
-                            cublas, CUBLAS_OP_N, CUBLAS_OP_N, kdim, nbnd, n_sub,
-                            &one, (cuDoubleComplex*)arr, kdim, (long long)nvecx * kdim,
-                            (cuDoubleComplex*)hc_d, n_sub, (long long)n_sub * n_sub,
-                            &zero, (cuDoubleComplex*)w_dir_d, kdim, (long long)nbnd * kdim, C_act));
-                        k_batched_copy_cols<<<(int)(((long long)C_act * nbnd * kdim + 255) / 256), 256>>>(
-                            C_act, nbnd, kdim, w_dir_d, nbnd, 0, arr, nvecx, 0);
+                    batched_zgemm(
+                        CUBLAS_OP_C, CUBLAS_OP_N, n_sub, m_blk, kdim,
+                        &one, (cuDoubleComplex*)psi_d, kdim, (long long)nvecx * kdim,
+                        (cuDoubleComplex*)((okvan ? spsi_d : psi_d) + (size_t)nbase * kdim), kdim, (long long)nvecx * kdim,
+                        &zero, (cuDoubleComplex*)gram_d, n_sub, (long long)n_sub * m_blk, C_act, mm_ovlp);
+                    k_batched_hc_insert_strip<<<(int)(((long long)C_act * n_sub * m_blk + 255) / 256), 256>>>(
+                        C_act, nbase, m_blk, nvecx, valid_all_d, gram_d, sc_persist_d, 1.0, 0.0);
+
+                    k_batched_hc_pack<<<(int)(((long long)C_act * n_sub * n_sub + 255) / 256), 256>>>(
+                        C_act, n_sub, nvecx, hc_persist_d, hc_work_d);
+                    k_batched_hc_pack<<<(int)(((long long)C_act * n_sub * n_sub + 255) / 256), 256>>>(
+                        C_act, n_sub, nvecx, sc_persist_d, sc_work_d);
+
+                    k_batched_save_ew<<<(C_act * nbnd + 255) / 256, 256>>>(C_act, nbnd, cur_ew_stride, ew_d, ew_prev_d);
+                    pmark(7, tp);
+                    bool ok_gv = batched_zhegv(C_act, n_sub, nbnd, hc_work_d, sc_work_d, ew_d, use_fp32_eig);
+                    ++prof_gv_cnt;
+                    if (!ok_gv) {
+                        ++prof_loew_cnt;
+                        // Ill-conditioned Sc (linearly dependent search vectors): exact Loewdin fallback!
+                        k_batched_hc_pack<<<(int)(((long long)C_act * n_sub * n_sub + 255) / 256), 256>>>(
+                            C_act, n_sub, nvecx, hc_persist_d, hc_work_d);
+                        k_batched_hc_pack<<<(int)(((long long)C_act * n_sub * n_sub + 255) / 256), 256>>>(
+                            C_act, n_sub, nvecx, sc_persist_d, sc_work_d);
+                        batched_zhegv_loewdin(C_act, n_sub, hc_work_d, sc_work_d, ew_d);
                     }
+                    pmark(8, tp);
+                    nbase = n_sub;
+                    cur_ew_stride = n_sub;
+                    basis_is_ritz = false;
                 }
 
-                // Store any remaining (max_dav_iter) active slots back to evc_d and et_all_h
+                // Store any remaining active slots back to evc_d and et_all_h (rotating ONLY psi -> evc!)
                 if (C_act > 0) {
-                    long long tot = (long long)C_act * nbnd * kdim;
-                    k_batched_evc_transfer<<<(int)((tot + 255) / 256), 256>>>(
-                        C_act, nbnd, kdim, nvecx, nks, 1, chunk_b_d, chunk_k_d, evc_d, psi_d);
+                    if (basis_is_ritz) {
+                        long long tot = (long long)C_act * nbnd * kdim;
+                        k_batched_evc_transfer<<<(int)((tot + 255) / 256), 256>>>(
+                            C_act, nbnd, kdim, nvecx, nks, 1, chunk_b_d, chunk_k_d, evc_d, psi_d);
+                    } else {
+                        for (int c = 0; c < C_act; ++c) {
+                            int b = act_cb[c], k = act_ck[c];
+                            const cuDoubleComplex* psi_c = (const cuDoubleComplex*)(psi_d + (size_t)c * nvecx * kdim);
+                            const cuDoubleComplex* v_c = (const cuDoubleComplex*)(hc_work_d + (size_t)c * nbase * nbase);
+                            cuDoubleComplex* evc_bk = (cuDoubleComplex*)(evc_d + (size_t)(b * nks + k) * nbnd * kdim);
+                            batched_zgemm(
+                                CUBLAS_OP_N, CUBLAS_OP_N, kdim, nbnd, nbase,
+                                &one, psi_c, kdim, 0, v_c, nbase, 0, &zero, evc_bk, kdim, 0, 1);
+                        }
+                    }
                     std::vector<double> ew_chunk((size_t)C_act * cur_ew_stride);
                     CUDA_CHECK(cudaMemcpy(ew_chunk.data(), ew_d, ew_chunk.size() * sizeof(double), cudaMemcpyDeviceToHost));
                     for (int c = 0; c < C_act; ++c) {
@@ -5220,9 +7182,16 @@ struct BatchedGPUEngine {
                         }
                     }
                 }
-                if (getenv("VYV_DEBUG") && c0 == 0) {
-                    fprintf(stderr, "[DEBUG dav] C=%d dav_iters=%d rem_unconv=%d\n", C, dav_done_k, last_unconv);
+                // Update evc orthonormality flag for next SCF Step 0 (exact iff no mixed-precision eig/rot was used)
+                {
+                    int is_exact_ortho = (!okvan && mm_rot == 0 && !use_fp32_eig && mm_ovlp == 0) ? 1 : 0;
+                    for (int c = 0; c < C; ++c) slot_evc_ortho[all_cb[c0 + c]] = is_exact_ortho;
                 }
+                if (getenv("VYV_DEBUG") && c0 == 0) {
+                    fprintf(stderr, "[DEBUG dav] C=%d nvecx=%d dav_iters=%d rem_unconv=%d fp32=%d\n",
+                            C, nvecx, dav_done_k, last_unconv, use_fp32_vloc);
+                }
+                pmark(9, tp);
             }
 
             // ----------------------------------------------------------------
@@ -5237,6 +7206,12 @@ struct BatchedGPUEngine {
                     et_all_h.data() + (size_t)b * nks * nbnd,
                     wg_all_h.data() + (size_t)b * nks * nbnd,
                     ef_h[b], demet_h[b], eband_h[b]);
+                // Every band that holds charge is converged to the full threshold (QE: above 1% of the k weight)
+                for (int k = 0; k < s.nks; ++k) {
+                    for (int ib = slot_nocc[b]; ib < nbnd; ++ib) {
+                        if (fabs(wg_all_h[((size_t)b * nks + k) * nbnd + ib]) >= 0.01 * s.wk[k]) slot_nocc[b] = ib + 1;
+                    }
+                }
             }
             CUDA_CHECK(cudaMemcpy(wg_d, wg_all_h.data(), (size_t)B * nks * nbnd * sizeof(double), cudaMemcpyHostToDevice));
 
@@ -5244,7 +7219,11 @@ struct BatchedGPUEngine {
             // STEP C: Batched sum_band -> rho_out_rs[B, nspin, nnr_s] (+ USPP becsum!)
             // ----------------------------------------------------------------
             CUDA_CHECK(cudaMemset(rho_out_rs_d, 0, (size_t)B * nspin * nnr_s * sizeof(double)));
+            bool use_fp32_sb = false;
             {
+                double min_dr2_act = 1.0;
+                for (int b = 0; b < B; ++b) if (slot_active[b]) min_dr2_act = std::min(min_dr2_act, slot_dr2[b]);
+                use_fp32_sb = (!is_hybrid && !okvan && min_dr2_act > 1.0e-5);
                 // Collect occupied (b, k, ib) items with |wg| > 1e-14 across ALL active B slots!
                 std::vector<int> sb_b, sb_k, sb_ib;
                 sb_b.reserve((size_t)M_total * nbnd);
@@ -5263,12 +7242,22 @@ struct BatchedGPUEngine {
                     }
                 }
                 int n_occ_tot = (int)sb_b.size();
-                size_t bytes_per_item = (size_t)npol * nnr_s * sizeof(double2);
-                int raw_sb = std::max(1, (int)((512ULL * 1024ULL * 1024ULL) / std::max(bytes_per_item, (size_t)1)));
+                size_t elem_sz = use_fp32_sb ? sizeof(float2) : sizeof(double2);
+                size_t bytes_per_item = (size_t)npol * nnr_s * elem_sz;
+                bool use_pruned_sb = (xy_to_stick_d != nullptr && stick_xy_d != nullptr &&
+                                      nnr_s >= 65536 && n_sticks_s > 0 && n_sticks_s * 4 < nxy_s * 3);
+                size_t sb_cap_bytes = use_pruned_sb ? (512ULL * 1024ULL * 1024ULL) : (1024ULL * 1024ULL * 1024ULL);
+                int raw_sb = std::max(1, (int)(sb_cap_bytes / std::max(bytes_per_item, (size_t)1)));
                 int max_sb_items = 1;
-                while ((max_sb_items << 1) <= raw_sb && max_sb_items < 1024) max_sb_items <<= 1;
+                int sb_hi = use_pruned_sb ? 256 : 1024;
+                while ((max_sb_items << 1) <= raw_sb && max_sb_items < sb_hi) max_sb_items <<= 1;
                 int sb_plan_max = quant_pow2(std::min(max_sb_items, std::max(1, n_occ_tot)), max_sb_items);
-                double2* fft_buf = (double2*)d_fft_buf.ensure((size_t)sb_plan_max * bytes_per_item);
+                void* fft_raw = d_fft_buf.ensure((size_t)sb_plan_max * bytes_per_item);
+                void* zbuf_sb_raw = nullptr;
+                if (use_pruned_sb) {
+                    int max_zb = ((sb_plan_max * npol * n_sticks_s + 127) / 128) * 128;
+                    zbuf_sb_raw = d_zstick_buf.ensure((size_t)max_zb * (size_t)nr3s * elem_sz);
+                }
 
                 int* sb_b_d = (int*)d_item_b.ensure((size_t)std::max(1, n_occ_tot) * sizeof(int));
                 int* sb_k_d = (int*)d_item_k.ensure((size_t)std::max(1, n_occ_tot) * sizeof(int));
@@ -5279,7 +7268,7 @@ struct BatchedGPUEngine {
                     CUDA_CHECK(cudaMemcpy(sb_ib_d, sb_ib.data(), (size_t)n_occ_tot * sizeof(int), cudaMemcpyHostToDevice));
                 }
 
-                // Reuse k_batched_scatter_psi by mapping each item to c = b*nks + k inside evc_d (ld_cols = nbnd)!
+                // Reuse scatter kernels by mapping each item to c = b*nks + k inside evc_d (ld_cols = nbnd)!
                 std::vector<int> sb_bk(n_occ_tot);
                 for (int i = 0; i < n_occ_tot; ++i) sb_bk[i] = sb_b[i] * nks + sb_k[i];
                 int* sb_bk_d = (int*)d_item_c.ensure((size_t)std::max(1, n_occ_tot) * sizeof(int));
@@ -5298,22 +7287,73 @@ struct BatchedGPUEngine {
                 for (int it0 = 0; it0 < n_occ_tot; it0 += max_sb_items) {
                     int n_it = std::min(max_sb_items, n_occ_tot - it0);
                     int n_p = quant_pow2(n_it, max_sb_items);
-                    cufftHandle plan = get_plan3d(nr1s, nr2s, nr3s, n_p * npol, 0);
-                    CUDA_CHECK(cudaMemset(fft_buf, 0, (size_t)n_p * bytes_per_item));
-                    {
-                        long long tot = (long long)n_it * npol * npwx;
-                        k_batched_scatter_psi<<<(int)((tot + 255) / 256), 256>>>(
-                            n_it, npwx, npol, nnr_s, nbnd, 0,
-                            sb_bk_d + it0, sb_ib_d + it0, full_b_d, full_k_d,
-                            ngk_d, nks, igk_idx3d_d, shared_k, evc_d, fft_buf);
-                    }
-                    CUFFT_CHECK_VOID(cufftExecZ2Z(plan, (cufftDoubleComplex*)fft_buf, (cufftDoubleComplex*)fft_buf, CUFFT_INVERSE));
-                    {
-                        long long tot = (long long)n_it * nnr_s;
-                        k_batched_accum_rho<<<(int)((tot + 255) / 256), 256>>>(
-                            n_it, nnr_s, nspin, npol, domag, nks, nbnd,
-                            sb_b_d + it0, sb_k_d + it0, sb_ib_d + it0, isk_d,
-                            wg_d, omega_d, fft_buf, rho_out_rs_d);
+                    long long tot_pw = (long long)n_it * npol * npwx;
+                    long long tot_r = (long long)n_it * nnr_s;
+                    if (use_pruned_sb) {
+                        int n_batch_p = n_p * npol;
+                        int n_batch_it = n_it * npol;
+                        int z_batch = ((n_batch_p * n_sticks_s + 127) / 128) * 128;
+                        cufftHandle plan_z = get_plan1d_z(nr3s, z_batch, use_fp32_sb ? 1 : 0, 0);
+                        cufftHandle plan_xy = get_plan2d_xy(nr1s, nr2s, n_batch_p * nr3s, use_fp32_sb ? 1 : 0, 0);
+                        CUDA_CHECK(cudaMemsetAsync(zbuf_sb_raw, 0, (size_t)z_batch * (size_t)nr3s * elem_sz, 0));
+                        long long tot_xy = (long long)n_batch_it * nxy_s * nr3s;
+                        if (use_fp32_sb) {
+                            float2* zbuf = (float2*)zbuf_sb_raw;
+                            float2* xybuf = (float2*)fft_raw;
+                            k_batched_scatter_sticks<float2><<<(int)((tot_pw + 255) / 256), 256>>>(
+                                n_it, npwx, npol, nxy_s, nr3s, n_sticks_s, nbnd, 0,
+                                sb_bk_d + it0, sb_ib_d + it0, full_b_d, full_k_d,
+                                ngk_d, nks, igk_idx3d_d, shared_k, xy_to_stick_d, evc_d, zbuf);
+                            CUFFT_CHECK_VOID(cufftExecC2C(plan_z, (cufftComplex*)zbuf, (cufftComplex*)zbuf, CUFFT_INVERSE));
+                            k_batched_unpack_sticks_to_xy<float2><<<(int)((tot_xy + 255) / 256), 256>>>(
+                                nxy_s, nr3s, n_sticks_s, n_batch_it, xy_to_stick_d, zbuf, xybuf);
+                            CUFFT_CHECK_VOID(cufftExecC2C(plan_xy, (cufftComplex*)xybuf, (cufftComplex*)xybuf, CUFFT_INVERSE));
+                            k_batched_accum_rho_f32<<<(int)((tot_r + 255) / 256), 256>>>(
+                                n_it, nnr_s, nspin, npol, domag, nks, nbnd,
+                                sb_b_d + it0, sb_k_d + it0, sb_ib_d + it0, isk_d,
+                                wg_d, omega_d, xybuf, rho_out_rs_d);
+                        } else {
+                            double2* zbuf = (double2*)zbuf_sb_raw;
+                            double2* xybuf = (double2*)fft_raw;
+                            k_batched_scatter_sticks<double2><<<(int)((tot_pw + 255) / 256), 256>>>(
+                                n_it, npwx, npol, nxy_s, nr3s, n_sticks_s, nbnd, 0,
+                                sb_bk_d + it0, sb_ib_d + it0, full_b_d, full_k_d,
+                                ngk_d, nks, igk_idx3d_d, shared_k, xy_to_stick_d, evc_d, zbuf);
+                            CUFFT_CHECK_VOID(cufftExecZ2Z(plan_z, (cufftDoubleComplex*)zbuf, (cufftDoubleComplex*)zbuf, CUFFT_INVERSE));
+                            k_batched_unpack_sticks_to_xy<double2><<<(int)((tot_xy + 255) / 256), 256>>>(
+                                nxy_s, nr3s, n_sticks_s, n_batch_it, xy_to_stick_d, zbuf, xybuf);
+                            CUFFT_CHECK_VOID(cufftExecZ2Z(plan_xy, (cufftDoubleComplex*)xybuf, (cufftDoubleComplex*)xybuf, CUFFT_INVERSE));
+                            k_batched_accum_rho<<<(int)((tot_r + 255) / 256), 256>>>(
+                                n_it, nnr_s, nspin, npol, domag, nks, nbnd,
+                                sb_b_d + it0, sb_k_d + it0, sb_ib_d + it0, isk_d,
+                                wg_d, omega_d, xybuf, rho_out_rs_d);
+                        }
+                    } else {
+                        cufftHandle plan = get_plan3d(nr1s, nr2s, nr3s, n_p * npol, use_fp32_sb ? 1 : 0);
+                        CUDA_CHECK(cudaMemsetAsync(fft_raw, 0, (size_t)n_p * bytes_per_item, 0));
+                        if (use_fp32_sb) {
+                            float2* fft_buf = (float2*)fft_raw;
+                            k_batched_scatter_psi_f32<<<(int)((tot_pw + 255) / 256), 256>>>(
+                                n_it, npwx, npol, nnr_s, nbnd, 0,
+                                sb_bk_d + it0, sb_ib_d + it0, full_b_d, full_k_d,
+                                ngk_d, nks, igk_idx3d_d, shared_k, evc_d, fft_buf);
+                            CUFFT_CHECK_VOID(cufftExecC2C(plan, (cufftComplex*)fft_buf, (cufftComplex*)fft_buf, CUFFT_INVERSE));
+                            k_batched_accum_rho_f32<<<(int)((tot_r + 255) / 256), 256>>>(
+                                n_it, nnr_s, nspin, npol, domag, nks, nbnd,
+                                sb_b_d + it0, sb_k_d + it0, sb_ib_d + it0, isk_d,
+                                wg_d, omega_d, fft_buf, rho_out_rs_d);
+                        } else {
+                            double2* fft_buf = (double2*)fft_raw;
+                            k_batched_scatter_psi<<<(int)((tot_pw + 255) / 256), 256>>>(
+                                n_it, npwx, npol, nnr_s, nbnd, 0,
+                                sb_bk_d + it0, sb_ib_d + it0, full_b_d, full_k_d,
+                                ngk_d, nks, igk_idx3d_d, shared_k, evc_d, fft_buf);
+                            CUFFT_CHECK_VOID(cufftExecZ2Z(plan, (cufftDoubleComplex*)fft_buf, (cufftDoubleComplex*)fft_buf, CUFFT_INVERSE));
+                            k_batched_accum_rho<<<(int)((tot_r + 255) / 256), 256>>>(
+                                n_it, nnr_s, nspin, npol, domag, nks, nbnd,
+                                sb_b_d + it0, sb_k_d + it0, sb_ib_d + it0, isk_d,
+                                wg_d, omega_d, fft_buf, rho_out_rs_d);
+                        }
                     }
                 }
 
@@ -5419,8 +7459,8 @@ struct BatchedGPUEngine {
             {
                 dim3 grid((ngm + 255) / 256, B);
                 k_batched_dr2_and_residual<<<grid, 256>>>(
-                    B, ngm, nspin, gstart, active_d, omega_d, tpiba2_d, gg_d,
-                    rho_in_g_d, rho_out_g_d, fcur_d, dr2_d, gst);
+                    B, ngm, ngms, nspin, gstart, active_d, omega_d, tpiba2_d, gg_d, g_idx3d_s_d,
+                    rho_in_g_d, rho_out_g_d, fcur_d, dr2_d, gst, gst_s);
             }
 
             CUDA_CHECK(cudaMemcpy(dr2_h.data(), dr2_d, (size_t)B * sizeof(double), cudaMemcpyDeviceToHost));
@@ -5446,8 +7486,9 @@ struct BatchedGPUEngine {
                 const auto& s = systems[sidx];
                 double etot = eband_h[b] + deband_h[b] + ehart_h[b] + etxc_h[b] + s.ewld + demet_h[b];
                 if (is_hybrid && slot_exx_started[b]) etot -= 0.5 * slot_fock2[b];
-                // For pre-EXX PBE convergence, QE uses conv_thr (or slightly looser if huge, here exact conv_thr)
-                bool conv = (dr2_h[b] < s.conv_thr);
+                // Require exact FP64 polish on the final converged iteration
+                slot_dr2[b] = dr2_h[b];
+                bool conv = (dr2_h[b] < s.conv_thr) && !any_fp32_vloc_iter && !use_fp32_sb;
                 bool hit_max = (slot_iter[b] >= std::min(max_scf_iter, s.niter));
                 if (getenv("VYV_DEBUG") && b == 0) {
                     fprintf(stderr,
@@ -5467,6 +7508,7 @@ struct BatchedGPUEngine {
                         slot_hist_len[b] = 0;
                         slot_hist_next[b] = 0;
                         slot_ethr[b] = std::min(1.0e-5, std::max(1.0e-10, 100.0 * s.conv_thr));
+                        slot_dr2[b] = 1.0;
                         // Copy converged rho_out -> rho_in as clean starting point for first ACE inner SCF
                         CUDA_CHECK(cudaMemcpy(rho_in_r_d + (size_t)b * nspin * nnr,
                                               rho_out_r_d + (size_t)b * nspin * nnr,
@@ -5633,22 +7675,26 @@ struct BatchedGPUEngine {
                 CUDA_CHECK(cudaMemcpy(wslot_d, push_slot.data(), (size_t)B * sizeof(int), cudaMemcpyHostToDevice));
                 CUDA_CHECK(cudaMemcpy(hist_len_d, slot_hist_len.data(), (size_t)B * sizeof(int), cudaMemcpyHostToDevice));
 
-                // Push (df, dv) into ring buffer
+                // Push the new secant pair (df, dv) into the ring buffer
+                CUDA_CHECK(cudaMemset(secant_max_d, 0, (size_t)B * 2 * sizeof(double)));
                 {
-                    long long tot = (long long)B * mix_stride;
-                    k_batched_broyden_push_hist<<<(int)((tot + 255) / 256), 256>>>(
-                        B, ngm, nspin, max_hist, active_d, wslot_d,
-                        rho_in_g_d, rprev_d, fcur_d, fprev_d, df_hist_d, dv_hist_d);
+                    dim3 grid((ngms + 255) / 256, B);
+                    k_batched_mix_secant_max<<<grid, 256>>>(
+                        B, ngm, ngms, nspin, wslot_d, rho_in_g_d, rprev_d, fcur_d, fprev_d, secant_max_d);
+                    long long tot = (long long)B * nspin * ngms;
+                    k_batched_mix_push_hist<<<(int)((tot + 255) / 256), 256>>>(
+                        B, ngm, ngms, nspin, max_hist, wslot_d, secant_max_d,
+                        rho_in_g_d, rprev_d, fcur_d, fprev_d, df_hist_d, dv_hist_d, scale_hist_d);
                 }
 
                 // Compute Broyden normal equations across all B
                 CUDA_CHECK(cudaMemset(bmat_d, 0, (size_t)B * max_hist * max_hist * sizeof(double)));
                 CUDA_CHECK(cudaMemset(brhs_d, 0, (size_t)B * max_hist * sizeof(double)));
                 {
-                    dim3 grid((ngm + 255) / 256, B);
-                    k_batched_broyden_dots<<<grid, 256>>>(
-                        B, ngm, nspin, gstart, max_hist, active_d, hist_len_d,
-                        tpiba2_d, gg_d, df_hist_d, fcur_d, bmat_d, brhs_d, gst);
+                    dim3 grid(std::min(128, (ngms + 255) / 256), max_hist, B);
+                    k_batched_mix_dots<<<grid, 256>>>(
+                        B, ngm, ngms, nspin, gstart, max_hist, active_d, hist_len_d, tpiba2_d, gg_d, g_idx3d_s_d,
+                        scale_hist_d, df_hist_d, fcur_d, bmat_d, brhs_d, gst, gst_s);
                 }
                 std::vector<double> bmat_h((size_t)B * max_hist * max_hist);
                 std::vector<double> brhs_h((size_t)B * max_hist);
@@ -5658,19 +7704,20 @@ struct BatchedGPUEngine {
 
                 for (int b = 0; b < B; ++b) {
                     if (!need_mix[b] || slot_hist_len[b] <= 0) continue;
-                    solve_small_broyden(slot_hist_len[b], max_hist,
-                                        bmat_h.data() + (size_t)b * max_hist * max_hist,
-                                        brhs_h.data() + (size_t)b * max_hist,
-                                        bgam_h.data() + (size_t)b * max_hist);
+                    solve_sym_pinv(slot_hist_len[b], max_hist,
+                                   bmat_h.data() + (size_t)b * max_hist * max_hist,
+                                   brhs_h.data() + (size_t)b * max_hist,
+                                   bgam_h.data() + (size_t)b * max_hist);
                 }
                 CUDA_CHECK(cudaMemcpy(bgamma_d, bgam_h.data(), bgam_h.size() * sizeof(double), cudaMemcpyHostToDevice));
 
-                // Update rho_in_g in place via Broyden step
+                // Update rho_in_g in place
                 {
                     long long tot = (long long)B * mix_stride;
-                    k_batched_broyden_update<<<(int)((tot + 255) / 256), 256>>>(
-                        B, ngm, nspin, gstart, max_hist, active_d, hist_len_d, wslot_d,
-                        beta_mix_d, bgamma_d, fcur_d, fprev_d, rprev_d, df_hist_d, dv_hist_d, rho_in_g_d);
+                    k_batched_mix_update<<<(int)((tot + 255) / 256), 256>>>(
+                        B, ngm, ngms, nspin, gstart, max_hist, active_d, hist_len_d, beta_mix_d, bgamma_d,
+                        tpiba2_d, gg_d, g_idx3d_s_d, scale_hist_d, df_hist_d, dv_hist_d,
+                        fcur_d, fprev_d, rprev_d, rho_in_g_d, gst, gst_s);
                 }
 
                 // IFFT updated rho_in_g -> rho_in_r (only overwrite need_mix slots; wait: FFT all B*nspin then copy?
@@ -5706,6 +7753,13 @@ struct BatchedGPUEngine {
         }
 
         CUDA_CHECK(cudaDeviceSynchronize());
+        if (do_prof) {
+            const char* names[10] = {"setup+vkb","step0_Hpsi","step0_RR","conv+evict","resid+refr","ortho","dav_Hpsi","Hc_strip","zheev","store"};
+            double tot = 0; for (int i = 0; i < 10; ++i) tot += prof_t[i];
+            fprintf(stderr, "[PROF] total_A=%.2fs (vloc=%.2fs vnl=%.2fs gv=%d loew=%d)", tot, prof_vloc_s, prof_vnl_s, prof_gv_cnt, prof_loew_cnt);
+            for (int i = 0; i < 10; ++i) fprintf(stderr, " %s=%.2fs(%.0f%%)", names[i], prof_t[i], 100.0 * prof_t[i] / std::max(tot, 1e-9));
+            fprintf(stderr, "\n");
+        }
         return 0;
     }
 

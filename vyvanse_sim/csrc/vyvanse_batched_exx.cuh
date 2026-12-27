@@ -898,6 +898,200 @@ __global__ void k_batched_exx_newdxx_g(
     }
 }
 
+// ----------------------------------------------------------------------------
+// 4b. GEMM-based USPP EXX Augmentation (P18): Q_aug[ngm, N_A] @ C_aug[N_A, np]
+//     and Y_aug[N_A, np] = Q_aug^H[N_A, ngm] @ vc_g[ngm, np]
+// ----------------------------------------------------------------------------
+__global__ void k_batched_exx_build_q_aug(
+    int ngm, int nat, int nh_tri,
+    double qx, double qy, double qz,
+    const double* __restrict__ g_vec,       // [ngm * 3]
+    const double* __restrict__ tau_b,       // [nat * 3] (for one slot b)
+    const int* __restrict__ ityp_all,       // [nat]
+    const int* __restrict__ tvanp_all,      // [nsp]
+    const int* __restrict__ nh_all,         // [nsp]
+    const int* __restrict__ atom_a_ofs,     // [nat] starting column A for atom na
+    const double2* __restrict__ qgm_q,      // [nsp * nh_tri * ngm]
+    double2* __restrict__ q_aug             // [N_A * ngm] col-major (ngm, N_A)
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)nat * ngm;
+    if (tid >= total) return;
+    int ig = (int)(tid % ngm);
+    int na = (int)(tid / ngm);
+    int nt = ityp_all[na];
+    if (!tvanp_all[nt]) return;
+    int nh_a = nh_all[nt];
+    int n_tri_a = nh_a * (nh_a + 1) / 2;
+    int a_ofs = atom_a_ofs[na];
+    double qgx = qx + g_vec[3 * ig + 0];
+    double qgy = qy + g_vec[3 * ig + 1];
+    double qgz = qz + g_vec[3 * ig + 2];
+    double arg = TPI * (qgx * tau_b[3 * na + 0] + qgy * tau_b[3 * na + 1] + qgz * tau_b[3 * na + 2]);
+    double2 sf = make_double2(cos(arg), -sin(arg));
+    const double2* qbase = qgm_q + (long long)nt * nh_tri * ngm + ig;
+    for (int ijh = 0; ijh < n_tri_a; ++ijh) {
+        double2 qv = qbase[(long long)ijh * ngm];
+        q_aug[(long long)(a_ofs + ijh) * ngm + ig] = cmul(sf, qv);
+    }
+}
+
+__global__ void k_batched_exx_build_c_aug(
+    int np, int n_aug, int nks, int nkqs, int nbnd, int nocc, int nkb,
+    const int* __restrict__ pair_b,
+    const int* __restrict__ pair_k,
+    const int* __restrict__ pair_i,
+    const int* __restrict__ pair_ikq,
+    const int* __restrict__ pair_m,
+    const int* __restrict__ aat,            // [n_aug]
+    const int* __restrict__ aih,            // [n_aug]
+    const int* __restrict__ ajh,            // [n_aug]
+    const int* __restrict__ ofs_all,        // [nat]
+    const double2* __restrict__ becpsi_all, // [B * nks * nbnd * nkb]
+    const double2* __restrict__ becxx_all,  // [B * nkqs * nocc * nkb]
+    double2* __restrict__ c_aug             // [np * n_aug] col-major (n_aug, np)
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)np * n_aug;
+    if (tid >= total) return;
+    int ia = (int)(tid % n_aug);
+    int p = (int)(tid / n_aug);
+    int na = aat[ia], ih = aih[ia], jh = ajh[ia];
+    int ofs = ofs_all[na];
+    int b = pair_b[p], k = pair_k[p], i = pair_i[p], ikq = pair_ikq[p], m = pair_m[p];
+    const double2* bpsi = becpsi_all + ((long long)(b * nks + k) * nbnd + i) * nkb;
+    const double2* bphi = becxx_all + ((long long)(b * nkqs + ikq) * nocc + m) * nkb;
+    double2 w;
+    if (ih == jh) {
+        w = cmul(cconj(bphi[ofs + ih]), bpsi[ofs + ih]);
+    } else {
+        w = cadd(cmul(cconj(bphi[ofs + ih]), bpsi[ofs + jh]),
+                 cmul(cconj(bphi[ofs + jh]), bpsi[ofs + ih]));
+    }
+    c_aug[tid] = w;
+}
+
+__global__ void k_batched_exx_coulomb_fac_q(
+    int ngm, int nq1, int nq2, int nq3, int x_gamma_extrap,
+    double erfc_scrlen, double erf_scrlen, double yukawa, double gau_scrlen, double exxdiv, double grid_factor,
+    double tpiba2, double qx, double qy, double qz,
+    double at0, double at1, double at2, double at3, double at4, double at5, double at6, double at7, double at8,
+    const double* __restrict__ g_vec,
+    double* __restrict__ fac_g
+) {
+    int ig = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ig >= ngm) return;
+    double qgx = qx + g_vec[3 * ig + 0];
+    double qgy = qy + g_vec[3 * ig + 1];
+    double qgz = qz + g_vec[3 * ig + 2];
+    double qq = (qgx * qgx + qgy * qgy + qgz * qgz) * tpiba2;
+    double gf = 1.0;
+    if (x_gamma_extrap) {
+        double x0 = (qgx * at0 + qgy * at1 + qgz * at2) * (0.5 * (double)nq1);
+        double x1 = (qgx * at3 + qgy * at4 + qgz * at5) * (0.5 * (double)nq2);
+        double x2 = (qgx * at6 + qgy * at7 + qgz * at8) * (0.5 * (double)nq3);
+        bool od0 = fabs(x0 - rint(x0)) < 1.0e-6;
+        bool od1 = fabs(x1 - rint(x1)) < 1.0e-6;
+        bool od2 = fabs(x2 - rint(x2)) < 1.0e-6;
+        gf = (od0 && od1 && od2) ? 0.0 : grid_factor;
+    }
+    double fac = 0.0;
+    if (gau_scrlen > 0.0) {
+        fac = E2 * pow(PI / gau_scrlen, 1.5) * exp(-qq / (4.0 * gau_scrlen)) * gf;
+    } else if (qq > 1.0e-8) {
+        if (erfc_scrlen > 0.0) {
+            fac = E2 * FPI / qq * (1.0 - exp(-qq / (4.0 * erfc_scrlen * erfc_scrlen))) * gf;
+        } else if (erf_scrlen > 0.0) {
+            fac = E2 * FPI / qq * exp(-qq / (4.0 * erf_scrlen * erf_scrlen)) * gf;
+        } else {
+            fac = E2 * FPI / (qq + yukawa) * gf;
+        }
+    } else {
+        fac = -exxdiv;
+        if (yukawa > 0.0 && !x_gamma_extrap) fac += E2 * FPI / (qq + yukawa);
+        if (erfc_scrlen > 0.0 && !x_gamma_extrap) fac += E2 * PI / (erfc_scrlen * erfc_scrlen);
+    }
+    fac_g[ig] = fac;
+}
+
+__global__ void k_batched_exx_us_add_and_coulomb(
+    int np, int ngm, int nnr, int nks, int nocc, int nqs, double inv_N,
+    const int* __restrict__ pair_b,
+    const int* __restrict__ pair_ikq,
+    const int* __restrict__ pair_m,
+    const int* __restrict__ index_xk,
+    const int* __restrict__ g_idx3d,
+    const double* __restrict__ x_occ_all,
+    const double* __restrict__ fac_g,       // [ngm]
+    const double2* __restrict__ rhoc_fft,   // [np * nnr]
+    double2* __restrict__ aug_vc_g,         // in: aug[np * ngm], out: vc_g[np * ngm]
+    double2* __restrict__ vc_fft            // [np * nnr] (zeroed before)
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)np * ngm;
+    if (tid >= total) return;
+    int ig = (int)(tid % ngm);
+    int p = (int)(tid / ngm);
+    int b = pair_b[p], ikq = pair_ikq[p], m = pair_m[p];
+    int ik_occ = index_xk[ikq];
+    double occ_w = x_occ_all[((long long)b * nks + ik_occ) * nocc + m] / (double)nqs;
+    if (fabs(occ_w) <= 1.0e-12) {
+        aug_vc_g[tid] = make_double2(0.0, 0.0);
+        return;
+    }
+    int idx3d = g_idx3d[ig];
+    double2 rg = rhoc_fft[(long long)p * nnr + idx3d];
+    double2 ag = aug_vc_g[tid];
+    double sc = fac_g[ig] * occ_w;
+    double2 vc = make_double2((rg.x * inv_N + ag.x) * sc, (rg.y * inv_N + ag.y) * sc);
+    aug_vc_g[tid] = vc;
+    vc_fft[(long long)p * nnr + idx3d] = vc;
+}
+
+__global__ void k_batched_exx_deexx_from_y(
+    int np, int n_aug, int nks, int nkqs, int nbnd, int nocc, int nkb, int nhm,
+    const int* __restrict__ pair_b,
+    const int* __restrict__ pair_k,
+    const int* __restrict__ pair_i,
+    const int* __restrict__ pair_ikq,
+    const int* __restrict__ pair_m,
+    const double* __restrict__ omega_b,
+    const int* __restrict__ kb_atom,        // [nkb]
+    const int* __restrict__ kb_ih,          // [nkb]
+    const int* __restrict__ ityp_all,       // [nat]
+    const int* __restrict__ tvanp_all,      // [nsp]
+    const int* __restrict__ nh_all,         // [nsp]
+    const int* __restrict__ ofs_all,        // [nat]
+    const int* __restrict__ aof,            // [nat * nhm * nhm]
+    const double2* __restrict__ becxx_all,  // [B * nkqs * nocc * nkb]
+    const double2* __restrict__ y_aug,      // [np * n_aug] col-major (n_aug, np)
+    double2* __restrict__ deexx_all         // [B * nks * nbnd * nkb]
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)np * nkb;
+    if (tid >= total) return;
+    int ikb = (int)(tid % nkb);
+    int p = (int)(tid / nkb);
+    int na = kb_atom[ikb];
+    int nt = ityp_all[na];
+    if (!tvanp_all[nt]) return;
+    int ih = kb_ih[ikb];
+    int nh_a = nh_all[nt];
+    int ofs = ofs_all[na];
+    int b = pair_b[p], k = pair_k[p], i = pair_i[p], ikq = pair_ikq[p], m = pair_m[p];
+    const double2* bphi = becxx_all + ((long long)(b * nkqs + ikq) * nocc + m) * nkb;
+    const double2* yp = y_aug + (long long)p * n_aug;
+    const int* aof_row = aof + ((long long)na * nhm + ih) * nhm;
+    double2 acc = make_double2(0.0, 0.0);
+    for (int jh = 0; jh < nh_a; ++jh) {
+        acc = cadd(acc, cmul(bphi[ofs + jh], yp[aof_row[jh]]));
+    }
+    double om = omega_b[b];
+    long long dst = ((long long)(b * nks + k) * nbnd + i) * nkb + ikb;
+    atomicAdd(&deexx_all[dst].x, om * acc.x);
+    atomicAdd(&deexx_all[dst].y, om * acc.y);
+}
+
 // Accumulate result_r[b, k, i, s, r] += vc_r[p, r] * exxbuff[b, ikq, m, s, r]
 __global__ void k_batched_exx_accum_vx(
     int n_pairs, int nnr, int npol, int nks, int nkqs, int nbnd, int nocc,
