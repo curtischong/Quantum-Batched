@@ -33,7 +33,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <exception>
 #include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -47,33 +50,41 @@ constexpr double FPI = 4.0 * PI;
 constexpr double E2 = 2.0;  // Hartree -> Rydberg
 constexpr double RY_TO_EV = 13.605693122994;
 
+// Message of the last failed library call on this thread (vyvanse_batch_last_error)
+static thread_local std::string g_last_error;
+
+// A GPU library call failed. Thrown from the helpers that cannot return a status, and turned into
+// a return code at the C entry points, so the calling process survives (e.g. to retry a smaller batch).
+[[noreturn]] static void engine_fail(const char* lib, const char* file, int line, const char* what) {
+    throw std::runtime_error(std::string(lib) + " error " + file + ":" + std::to_string(line) + ": " + what);
+}
+
+static int engine_failed(const std::exception& e) {
+    g_last_error = e.what();
+    fprintf(stderr, "[vyv_batch] %s\n", e.what());
+    return -3;
+}
+
+static std::string status_text(int status, bool alloc_failed) {
+    return alloc_failed ? "out of memory" : "status " + std::to_string(status);
+}
+
 #define CUDA_CHECK(call)                                                       \
     do {                                                                       \
         cudaError_t _e = (call);                                               \
         if (_e != cudaSuccess) {                                               \
-            fprintf(stderr, "[vyv_batch] CUDA error %s:%d: %s\n", __FILE__,    \
-                    __LINE__, cudaGetErrorString(_e));                         \
-            return -1;                                                         \
+            vyv_batch::engine_fail("CUDA", __FILE__, __LINE__, cudaGetErrorString(_e)); \
         }                                                                      \
     } while (0)
 
-#define CUDA_CHECK_VOID(call)                                                  \
-    do {                                                                       \
-        cudaError_t _e = (call);                                               \
-        if (_e != cudaSuccess) {                                               \
-            fprintf(stderr, "[vyv_batch] CUDA error %s:%d: %s\n", __FILE__,    \
-                    __LINE__, cudaGetErrorString(_e));                         \
-            std::abort();                                                      \
-        }                                                                      \
-    } while (0)
+#define CUDA_CHECK_VOID(call) CUDA_CHECK(call)
 
 #define CUBLAS_CHECK_VOID(call)                                                \
     do {                                                                       \
         cublasStatus_t _s = (call);                                            \
         if (_s != CUBLAS_STATUS_SUCCESS) {                                     \
-            fprintf(stderr, "[vyv_batch] cuBLAS error %s:%d: %d\n", __FILE__,  \
-                    __LINE__, (int)_s);                                        \
-            std::abort();                                                      \
+            vyv_batch::engine_fail("cuBLAS", __FILE__, __LINE__,               \
+                vyv_batch::status_text((int)_s, _s == CUBLAS_STATUS_ALLOC_FAILED).c_str()); \
         }                                                                      \
     } while (0)
 
@@ -81,9 +92,8 @@ constexpr double RY_TO_EV = 13.605693122994;
     do {                                                                       \
         cufftResult _r = (call);                                               \
         if (_r != CUFFT_SUCCESS) {                                             \
-            fprintf(stderr, "[vyv_batch] cuFFT error %s:%d: %d\n", __FILE__,   \
-                    __LINE__, (int)_r);                                        \
-            std::abort();                                                      \
+            vyv_batch::engine_fail("cuFFT", __FILE__, __LINE__,                \
+                vyv_batch::status_text((int)_r, _r == CUFFT_ALLOC_FAILED).c_str()); \
         }                                                                      \
     } while (0)
 
@@ -91,9 +101,8 @@ constexpr double RY_TO_EV = 13.605693122994;
     do {                                                                       \
         cusolverStatus_t _s = (call);                                          \
         if (_s != CUSOLVER_STATUS_SUCCESS) {                                   \
-            fprintf(stderr, "[vyv_batch] cuSOLVER error %s:%d: %d\n",          \
-                    __FILE__, __LINE__, (int)_s);                              \
-            std::abort();                                                      \
+            vyv_batch::engine_fail("cuSOLVER", __FILE__, __LINE__,             \
+                vyv_batch::status_text((int)_s, _s == CUSOLVER_STATUS_ALLOC_FAILED).c_str()); \
         }                                                                      \
     } while (0)
 
@@ -214,16 +223,27 @@ struct HostSystemState {
     std::vector<double> g2kin;       // [nks * npwx]
 };
 
-// Run fn(i) for i in [0, n) on up to 16 host threads
+// Run fn(i) for i in [0, n) on up to 16 host threads; the first exception is rethrown in the caller
 template <typename F>
 static void parallel_for(int n, F fn) {
     std::atomic<int> next{0};
-    auto work = [&] { for (int i; (i = next.fetch_add(1)) < n;) fn(i); };
+    std::exception_ptr failure;
+    std::mutex failure_lock;
+    auto work = [&] {
+        try {
+            for (int i; (i = next.fetch_add(1)) < n;) fn(i);
+        } catch (...) {
+            std::lock_guard<std::mutex> hold(failure_lock);
+            if (!failure) failure = std::current_exception();
+            next.store(n);
+        }
+    };
     int n_threads = std::min({n, 16, std::max(1, (int)std::thread::hardware_concurrency())});
     std::vector<std::thread> pool;
     for (int t = 1; t < n_threads; ++t) pool.emplace_back(work);
     work();
     for (auto& th : pool) th.join();
+    if (failure) std::rethrow_exception(failure);
 }
 
 // FFT index maps (and g2kin) of the current nr* boxes
@@ -287,7 +307,7 @@ static bool load_vyv1_file(const char* path, HostSystemState& st) {
     double hd[36];
     if (!rd(hi, sizeof(hi)) || !rd(hd, sizeof(hd))) return false;
     int fmt_ver = hi[1];
-    if (hi[0] != 0x56595631 || fmt_ver < 1 || fmt_ver > 4) return false;
+    if (hi[0] != 0x56595631 || fmt_ver < 1 || fmt_ver > 5) return false;
 
     st.nr1 = hi[2];  st.nr2 = hi[3];  st.nr3 = hi[4];
     st.nr1x = hi[5]; st.nr2x = hi[6]; st.nr3x = hi[7]; st.nnr = hi[8];
@@ -501,7 +521,7 @@ static bool load_vyv1_file(const char* path, HostSystemState& st) {
     }
 
     int32_t end_magic = 0;
-    int32_t expect_end = 0x454E4430 + fmt_ver;  // 'END1' .. 'END4'
+    int32_t expect_end = 0x454E4430 + fmt_ver;  // 'END1' .. 'END5'
     if (!rd(&end_magic, sizeof(end_magic)) || end_magic != expect_end) return false;
 
     build_grid_maps(st);
@@ -4078,8 +4098,109 @@ static double host_w1gauss(double x, int n) {
     return w1;
 }
 
-// Compute weights, ef, demet, eband for system b
-static void compute_weights_one(
+// First and second derivatives of the smearing occupation (QE w0gauss, w2gauss)
+static double host_w0gauss(double x, int n) {
+    const double sqrtpm1 = 1.0 / sqrt(PI);
+    if (n == -99) return (fabs(x) <= 36.0) ? 1.0 / (2.0 + exp(-x) + exp(x)) : 0.0;
+    if (n == -1) {
+        double xp = x - 1.0 / sqrt(2.0);
+        return sqrtpm1 * exp(-fmin(200.0, xp * xp)) * (2.0 - sqrt(2.0) * x);
+    }
+    double hp = exp(-fmin(200.0, x * x));
+    double w0 = hp * sqrtpm1;
+    double hd = 0.0, a = sqrtpm1;
+    int ni = 0;
+    for (int i = 1; i <= n; ++i) {
+        hd = 2.0 * x * hp - 2.0 * ni * hd;
+        ni++;
+        a = -a / (double(i) * 4.0);
+        hp = 2.0 * x * hd - 2.0 * ni * hp;
+        ni++;
+        w0 += a * hp;
+    }
+    return w0;
+}
+
+static double host_w2gauss(double x, int n) {
+    const double sqrtpm1 = 1.0 / sqrt(PI), sqrt2 = sqrt(2.0);
+    if (n == -99) {
+        if (fabs(x) > 36.0) return 0.0;
+        double d = 2.0 + exp(-x) + exp(x);
+        return -(exp(x) - exp(-x)) / (d * d);
+    }
+    if (n == -1) {
+        double xp = x - 1.0 / sqrt2;
+        return sqrtpm1 * exp(-fmin(200.0, xp * xp)) * (2.0 * sqrt2 * x * x - 6.0 * x + sqrt2);
+    }
+    double a = sqrtpm1 * exp(-fmin(200.0, x * x));
+    double w2 = -a * 2.0 * x;
+    double hd = 2.0 * x, hp = 2.0 * x * hd - 2.0;
+    for (int i = 1; i <= n; ++i) {
+        hd = 2.0 * x * hp - 2.0 * double(2 * i) * hd;
+        a = -a / (double(i) * 4.0);
+        w2 -= a * hd;
+        hp = 2.0 * x * hd - 2.0 * double(2 * i + 1) * hp;
+    }
+    return w2;
+}
+
+// Fermi energy by QE's efermig: bisection with Gaussian broadening, then for Methfessel-Paxton and
+// cold smearing (whose electron count is not monotonic) a Newton search for the nearest root, which
+// QE accepts within 1e-2 electrons, and failing that a bisection with the smearing itself.
+static double efermig_qe(int nks, int nbnd, int ngauss, double degauss, double nelec, const double* wk, const double* et) {
+    const double eps = 1.0e-10, eps_cold_mp = 1.0e-2;
+    const int maxiter = 300;
+    auto sum_k = [&](double ef, int ng, double (*fn)(double, int)) {
+        double s = 0.0;
+        for (int k = 0; k < nks; ++k) {
+            double s1 = 0.0;
+            for (int ib = 0; ib < nbnd; ++ib) s1 += fn((ef - et[k * nbnd + ib]) / degauss, ng);
+            s += wk[k] * s1;
+        }
+        return s;
+    };
+    double elw0 = 1.0e8, eup0 = -1.0e8;
+    for (int k = 0; k < nks; ++k) {
+        for (int ib = 0; ib < nbnd; ++ib) {
+            elw0 = std::min(elw0, et[k * nbnd + ib]);
+            eup0 = std::max(eup0, et[k * nbnd + ib]);
+        }
+    }
+    elw0 -= 10.0 * degauss;
+    eup0 += 10.0 * degauss;
+    auto bisect = [&](int ng) {
+        double elw = elw0, eup = eup0, x = 0.5 * (elw0 + eup0);
+        for (int i = 0; i < maxiter; ++i) {
+            x = 0.5 * (eup + elw);
+            double fx = sum_k(x, ng, host_wgauss) - nelec;
+            if (fabs(fx) < eps) break;
+            if (fx < -eps) elw = x;
+            else eup = x;
+        }
+        return x;
+    };
+    auto excess = [&](double ef) { return sum_k(ef, ngauss, host_wgauss) - nelec; };
+
+    double ef = bisect(ngauss == -99 ? ngauss : 0);
+    if (ngauss == 0 || ngauss == -99 || fabs(excess(ef)) < eps) return ef;
+
+    double x0 = ef;
+    for (int i = 0; i < maxiter; ++i) {
+        double dn = excess(ef);
+        double d1 = sum_k(ef, ngauss, host_w0gauss) / degauss;
+        double d2 = sum_k(ef, ngauss, host_w2gauss) / (degauss * degauss);
+        double den = fabs(2.0 * (d1 * d1 + dn * d2));
+        if (den <= eps) break;
+        ef = x0 - 2.0 * dn * d1 / den;
+        if (fabs(x0 - ef) < eps || fabs(excess(ef)) < eps) break;
+        x0 = ef;
+    }
+    return (fabs(excess(ef)) < eps_cold_mp) ? ef : bisect(ngauss);
+}
+
+// Compute weights, ef, demet, eband for system b. Returns the relative error of the electron count:
+// efermig accepts a Methfessel-Paxton or cold-smearing Fermi level within 1e-2 electrons
+static double compute_weights_one(
     int nks, int nbnd, int lgauss, int ngauss, double degauss, double nelec,
     const double* wk, const double* et, double* wg,
     double& ef_out, double& demet_out, double& eband_out
@@ -4104,51 +4225,24 @@ static void compute_weights_one(
             }
         }
         ef_out = ef_max;
-        return;
+        return 0.0;
     }
 
-    // Metallic smearing bisection (matches QE efermig)
-    double elw = 1e30, eup = -1e30;
-    for (int k = 0; k < nks; ++k) {
-        for (int ib = 0; ib < nbnd; ++ib) {
-            double e = et[k * nbnd + ib];
-            if (e < elw) elw = e;
-            if (e > eup) eup = e;
-        }
-    }
-    elw -= 2.0 * degauss;
-    eup += 2.0 * degauss;
-
-    auto sumkg = [&](double ef_try) {
-        double s = 0.0;
-        for (int k = 0; k < nks; ++k) {
-            double w = wk[k];
-            for (int ib = 0; ib < nbnd; ++ib) {
-                s += w * host_wgauss((ef_try - et[k * nbnd + ib]) / degauss, ngauss);
-            }
-        }
-        return s;
-    };
-
-    double ef = 0.5 * (elw + eup);
-    for (int it = 0; it < 300; ++it) {
-        ef = 0.5 * (elw + eup);
-        double s = sumkg(ef);
-        if (fabs(s - nelec) < 1e-13) break;
-        if (s < nelec) elw = ef;
-        else eup = ef;
-    }
+    double ef = efermig_qe(nks, nbnd, ngauss, degauss, nelec, wk, et);
     ef_out = ef;
+    double charge = 0.0;
     for (int k = 0; k < nks; ++k) {
         double w = wk[k];
         for (int ib = 0; ib < nbnd; ++ib) {
             double x = (ef - et[k * nbnd + ib]) / degauss;
             double occ = w * host_wgauss(x, ngauss);
             wg[k * nbnd + ib] = occ;
+            charge += occ;
             eband_out += occ * et[k * nbnd + ib];
             demet_out += w * degauss * host_w1gauss(x, ngauss);
         }
     }
+    return fabs(charge - nelec) / charge;
 }
 
 // Exact QE Ewald energy for arbitrary atomic positions tau (in alat units)
@@ -4338,6 +4432,12 @@ namespace vyv_batch {
 // 4. Persistent Single-GPU Batched Engine Context (ONE CUDA Context!)
 // ============================================================================
 
+// ResultRecord::converged: positive converged, 0 stopped at the iteration limit, negative failed
+constexpr int RESULT_CONVERGED = 1;
+constexpr int RESULT_CHARGE_WARNING = 2;  // converged with the electron count off by QE's warning level
+constexpr int RESULT_CHARGE_WRONG = -1;   // electron count off by QE's error level ("charge is wrong")
+constexpr double CHARGE_WARNING = 1.0e-7, CHARGE_WRONG = 1.0e-3;  // relative, as in electrons.f90
+
 struct ResultRecord {
     int converged = 0;
     int scf_iters = 0;
@@ -4357,9 +4457,11 @@ struct GpuBuf {
     size_t cap = 0;
     void* ensure(size_t bytes) {
         if (bytes > cap) {
-            if (ptr) CUDA_CHECK_VOID(cudaFree(ptr));
+            release();
             size_t sz = std::max(bytes, (size_t)4096);
-            CUDA_CHECK_VOID(cudaMalloc(&ptr, sz));
+            void* fresh = nullptr;
+            CUDA_CHECK_VOID(cudaMalloc(&fresh, sz));
+            ptr = fresh;
             cap = sz;
         }
         return ptr;
@@ -6516,6 +6618,8 @@ struct BatchedGPUEngine {
         std::vector<int> slot_exx_iter(B, 0);
         std::vector<int> slot_tot_iter(B, 0);
         std::vector<int> slot_evc_ortho(B, 0);
+        std::vector<double> slot_charge_err(B, 0.0);
+        std::vector<char> slot_low_prec(B, 0);  // a chunk holding this slot ran below FP64 this iteration
         std::vector<double> slot_fock0(B, 0.0);
         std::vector<double> slot_fock2(B, 0.0);
         std::vector<std::chrono::steady_clock::time_point> slot_t0(B);
@@ -6761,7 +6865,7 @@ struct BatchedGPUEngine {
             // ----------------------------------------------------------------
             // STEP A: Batched Growing-Subspace Orthonormal Davidson across ALL active (b, k)
             // ----------------------------------------------------------------
-            bool any_fp32_vloc_iter = false;
+            std::fill(slot_low_prec.begin(), slot_low_prec.end(), 0);
             for (int c0 = 0; c0 < M_total; c0 += C_max) {
                 int C = std::min(C_max, M_total - c0);
                 int* chunk_b_d = (int*)d_chunk_b.ensure((size_t)C * sizeof(int));
@@ -6858,7 +6962,9 @@ struct BatchedGPUEngine {
                         mm_vnl_nn = 0;
                     }
                 }
-                if (use_fp32_vloc || use_fp32_eig || mm_ovlp != 0 || mm_rot != 0 || mm_vnl_cn != 0 || mm_vnl_nn != 0) any_fp32_vloc_iter = true;
+                if (use_fp32_vloc || use_fp32_eig || mm_ovlp != 0 || mm_rot != 0 || mm_vnl_cn != 0 || mm_vnl_nn != 0) {
+                    for (int c = 0; c < C; ++c) slot_low_prec[all_cb[c0 + c]] = 1;
+                }
                 pmark(0, tp);
 
                 // Initial H|psi> (and S|psi> for USPP, and ACE -Xi Xi^H psi for Hybrid EXX) for all C * nbnd
@@ -7200,7 +7306,7 @@ struct BatchedGPUEngine {
             for (int b = 0; b < B; ++b) {
                 if (!slot_active[b]) continue;
                 const auto& s = systems[slot_sys[b]];
-                compute_weights_one(
+                slot_charge_err[b] = compute_weights_one(
                     s.nks, nbnd, s.lgauss, s.ngauss, s.degauss, s.nelec,
                     s.wk.data(),
                     et_all_h.data() + (size_t)b * nks * nbnd,
@@ -7477,6 +7583,22 @@ struct BatchedGPUEngine {
             std::vector<int> push_slot(B, -1);
             std::vector<int> newly_swapped;
             std::vector<int> finished;
+            auto finish_slot = [&](int b, int status, double etot, double dr2) {
+                ResultRecord rec;
+                rec.converged = (status == RESULT_CONVERGED && slot_charge_err[b] > CHARGE_WARNING) ? RESULT_CHARGE_WARNING : status;
+                rec.scf_iters = slot_tot_iter[b];
+                rec.etot_ry = etot;
+                rec.ef_ev = ef_h[b] * RY_TO_EV;
+                rec.dr2 = dr2;
+                rec.mag_x = mag_h[4 * b + 0];
+                rec.mag_y = mag_h[4 * b + 1];
+                rec.mag_z = mag_h[4 * b + 2];
+                rec.abs_mag = mag_h[4 * b + 3];
+                rec.wall_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - slot_t0[b]).count();
+                results[slot_sys[b]] = rec;
+                n_finished++;
+                finished.push_back(b);
+            };
 
             for (int b = 0; b < B; ++b) {
                 if (!slot_active[b]) continue;
@@ -7488,8 +7610,12 @@ struct BatchedGPUEngine {
                 if (is_hybrid && slot_exx_started[b]) etot -= 0.5 * slot_fock2[b];
                 // Require exact FP64 polish on the final converged iteration
                 slot_dr2[b] = dr2_h[b];
-                bool conv = (dr2_h[b] < s.conv_thr) && !any_fp32_vloc_iter && !use_fp32_sb;
+                bool conv = (dr2_h[b] < s.conv_thr) && !slot_low_prec[b] && !use_fp32_sb;
                 bool hit_max = (slot_iter[b] >= std::min(max_scf_iter, s.niter));
+                if (slot_charge_err[b] > CHARGE_WRONG) {
+                    finish_slot(b, RESULT_CHARGE_WRONG, etot, dr2_h[b]);
+                    continue;
+                }
                 if (getenv("VYV_DEBUG") && b == 0) {
                     fprintf(stderr,
                             "[b=%d exx=%d/%d iter=%2d] etot=%14.8f 1el=%13.8f eh=%12.8f exc=%13.8f ew=%12.8f fk2=%12.8f dr2=%.2e ethr=%.2e mz=%.4f\n",
@@ -7520,21 +7646,7 @@ struct BatchedGPUEngine {
                         // Inner ACE SCF converged -> trigger outer EXX update & dexx convergence check!
                         need_exx_step[b] = 1;
                     } else {
-                        double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - slot_t0[b]).count();
-                        ResultRecord rec;
-                        rec.converged = conv ? 1 : 0;
-                        rec.scf_iters = slot_tot_iter[b];
-                        rec.etot_ry = etot;
-                        rec.ef_ev = ef_h[b] * RY_TO_EV;
-                        rec.dr2 = dr2_h[b];
-                        rec.mag_x = mag_h[4 * b + 0];
-                        rec.mag_y = mag_h[4 * b + 1];
-                        rec.mag_z = mag_h[4 * b + 2];
-                        rec.abs_mag = mag_h[4 * b + 3];
-                        rec.wall_s = dt;
-                        results[sidx] = rec;
-                        n_finished++;
-                        finished.push_back(b);
+                        finish_slot(b, conv ? RESULT_CONVERGED : 0, etot, dr2_h[b]);
                     }
                 } else {
                     need_mix[b] = 1;
@@ -7609,21 +7721,7 @@ struct BatchedGPUEngine {
                         bool exx_conv = (dexx < s.conv_thr);
                         bool exx_max = (slot_exx_iter[b] >= 100);
                         if (exx_conv || exx_max) {
-                            double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - slot_t0[b]).count();
-                            ResultRecord rec;
-                            rec.converged = exx_conv ? 1 : 0;
-                            rec.scf_iters = slot_tot_iter[b];
-                            rec.etot_ry = etot_final;
-                            rec.ef_ev = ef_h[b] * RY_TO_EV;
-                            rec.dr2 = dexx;
-                            rec.mag_x = mag_h[4 * b + 0];
-                            rec.mag_y = mag_h[4 * b + 1];
-                            rec.mag_z = mag_h[4 * b + 2];
-                            rec.abs_mag = mag_h[4 * b + 3];
-                            rec.wall_s = dt;
-                            results[sidx] = rec;
-                            n_finished++;
-                            finished.push_back(b);
+                            finish_slot(b, exx_conv ? RESULT_CONVERGED : 0, etot_final, dexx);
                         } else {
                             slot_fock0[b] = fock2_new[b];
                             slot_fock2[b] = fock2_new[b];
@@ -7964,8 +8062,16 @@ struct BatchedGPUEngine {
 // ============================================================================
 extern "C" {
 
-void* vyvanse_batch_create(int gpu_id) {
+// Message of the last call that failed on the calling thread; valid until its next library call
+const char* vyvanse_batch_last_error() {
+    return vyv_batch::g_last_error.c_str();
+}
+
+void* vyvanse_batch_create(int gpu_id) try {
     return static_cast<void*>(new vyv_batch::BatchedGPUEngine(gpu_id));
+} catch (const std::exception& e) {
+    vyv_batch::engine_failed(e);
+    return nullptr;
 }
 
 void vyvanse_batch_destroy(void* handle) {
@@ -7989,7 +8095,8 @@ int vyvanse_batch_run_files(
     double* out_mag_xyz_abs, // [N_total * 4]
     double* out_wall_s,
     double* out_forces       // [N_total * nat * 3] Ry/bohr, or nullptr to skip forces
-) {
+) try {
+    vyv_batch::g_last_error.clear();
     auto* eng = static_cast<vyv_batch::BatchedGPUEngine*>(handle);
     if (!eng || N_total <= 0) return -1;
 
@@ -8000,8 +8107,7 @@ int vyvanse_batch_run_files(
     });
     for (int i = 0; i < N_total; ++i) {
         if (!loaded[i]) {
-            fprintf(stderr, "[vyv_batch] Failed to load VYV1 file: %s\n", vyv_paths[i]);
-            return -2;
+            throw std::runtime_error(std::string("cannot read VYV1 state file ") + vyv_paths[i]);
         }
     }
 
@@ -8027,6 +8133,8 @@ int vyvanse_batch_run_files(
         if (out_forces) std::copy(recs[i].force.begin(), recs[i].force.end(), out_forces + (size_t)i * recs[i].force.size());
     }
     return 0;
+} catch (const std::exception& e) {
+    return vyv_batch::engine_failed(e);
 }
 
 // TorchSim-style Batched Perturbation + InFlight SCF:
@@ -8050,15 +8158,15 @@ int vyvanse_batch_run_perturbed(
     double* out_wall_s,
     double* out_setup_s,
     double* out_forces              // [N_total * nat * 3] Ry/bohr, or nullptr to skip forces
-) {
+) try {
+    vyv_batch::g_last_error.clear();
     auto* eng = static_cast<vyv_batch::BatchedGPUEngine*>(handle);
     if (!eng || N_total <= 0) return -1;
 
     auto t0 = std::chrono::steady_clock::now();
     vyv_batch::HostSystemState tmpl;
     if (!vyv_batch::load_vyv1_file(template_vyv_path, tmpl)) {
-        fprintf(stderr, "[vyv_batch] Failed to load template VYV1 file: %s\n", template_vyv_path);
-        return -2;
+        throw std::runtime_error(std::string("cannot read template VYV1 state file ") + template_vyv_path);
     }
     std::vector<vyv_batch::HostSystemState> systems;
     int rc = eng->generate_perturbed_systems(tmpl, N_total, tau_batch_alat, angles_batch_rad,
@@ -8086,6 +8194,8 @@ int vyvanse_batch_run_perturbed(
         if (out_forces) std::copy(recs[i].force.begin(), recs[i].force.end(), out_forces + (size_t)i * recs[i].force.size());
     }
     return 0;
+} catch (const std::exception& e) {
+    return vyv_batch::engine_failed(e);
 }
 
 // Batched-B Phonon DFPT & Macroscopic Dielectric Tensor (epsil = .true.):
@@ -8102,17 +8212,19 @@ int vyvanse_batch_run_phonon_dfpt(
     double* out_freqs_cm1,       // [n_q * 3 * nat]
     double* out_eps_inf,         // [n_q * 9]
     double* out_wall_s           // [n_q]
-) {
+) try {
+    vyv_batch::g_last_error.clear();
     auto* eng = static_cast<vyv_batch::BatchedGPUEngine*>(handle);
     if (!eng || !vyv_path || n_q <= 0) return -1;
     vyv_batch::HostSystemState tmpl;
     if (!vyv_batch::load_vyv1_file(vyv_path, tmpl)) {
-        fprintf(stderr, "[vyv_dfpt] Failed to load VYV3 file: %s\n", vyv_path);
-        return -2;
+        throw std::runtime_error(std::string("cannot read VYV1 state file ") + vyv_path);
     }
     return eng->run_phonon_dfpt_batch(
         tmpl, n_q, q_cart_tpiba, do_epsil, tr2_ph,
         out_converged, out_iters, out_freqs_cm1, out_eps_inf, out_wall_s);
+} catch (const std::exception& e) {
+    return vyv_batch::engine_failed(e);
 }
 
 }  // extern "C"

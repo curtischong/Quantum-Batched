@@ -33,7 +33,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import BinaryIO, Sequence
+from typing import BinaryIO, Callable, Sequence
 
 from vyvanse_sim.gpu import GPUTelemetryMonitor, discover_gpus
 from vyvanse_sim.qe_env import build_qe_env, discover_nvhpc_env, rewrite_qe_paths
@@ -46,6 +46,33 @@ from vyvanse_sim.types import (
 
 RY_TO_EV = 13.605693122994
 FORCES_VYV_VERSION = 4  # first state-file version that carries the atomic-charge table
+FEATURE_VYV_VERSION = 5  # first state-file version that carries the unsupported-feature mask
+
+# pw.x features the engine does not implement, in the bit order of the exporter's `unsupported` mask
+UNSUPPORTED_FEATURES = (
+    "PAW",
+    "Hubbard U",
+    "dispersion correction",
+    "tetrahedron occupations",
+    "fixed total magnetization",
+    "occupations from input",
+    "electric field or gate",
+    "isolated or 2D boundary conditions",
+    "constrained magnetization",
+    "FCP or grand-canonical SCF",
+    "meta-GGA",
+    "nonlocal van der Waals functional",
+    "self-interaction correction or scissor",
+    "MC-PBE",
+    "open-core 4f",
+)
+
+# ResultRecord::converged values other than 1 (converged) and 0 (iteration limit): positive converged, negative failed
+ENGINE_NOTES = {
+    2: "warning: the occupations miss the electron count by more than 1e-7; pw.x accepts the same Fermi level "
+       "(Methfessel-Paxton or cold smearing wider than the gap). Use a smaller degauss or another smearing",
+    -1: "charge is wrong: the occupations miss the electron count by more than 1e-3, where pw.x stops too",
+}
 
 # Functionals the CUDA XC kernels implement, as QE (iexch, icorr, igcx, igcc) ids
 SUPPORTED_XC = frozenset({
@@ -108,6 +135,9 @@ def _load_batched_lib() -> ctypes.CDLL:
 
         lib.vyvanse_batch_destroy.argtypes = [ctypes.c_void_p]
         lib.vyvanse_batch_destroy.restype = None
+
+        lib.vyvanse_batch_last_error.argtypes = []
+        lib.vyvanse_batch_last_error.restype = ctypes.c_char_p
 
         lib.vyvanse_batch_run_files.argtypes = [
             ctypes.c_void_p,
@@ -221,7 +251,8 @@ class VYV1Header:
     ityp: tuple[int, ...]
     nh: tuple[int, ...] = ()
     exx_digest: str = ""
-    version: int = FORCES_VYV_VERSION
+    version: int = FEATURE_VYV_VERSION
+    unsupported_mask: int = 0
 
     @property
     def xc_ids(self) -> tuple[int, int, int, int]:
@@ -245,7 +276,12 @@ class VYV1Header:
 
     @property
     def unsupported_reason(self) -> str:
-        reasons: list[str] = []
+        if self.version < FEATURE_VYV_VERSION:
+            return (
+                f"pw.x wrote a VYV{self.version} state file, which cannot tell whether the deck uses a feature "
+                "the engine lacks: rebuild pw.x with scripts/build_vyvanse.sh and clear the export cache"
+            )
+        reasons = [name for bit, name in enumerate(UNSUPPORTED_FEATURES) if self.unsupported_mask >> bit & 1]
         if self.gamma_only != 0:
             reasons.append("gamma_only")
         if self.xc_ids not in SUPPORTED_XC:
@@ -453,7 +489,7 @@ def read_vyv1_header(vyv_path: str | Path) -> VYV1Header:
         hi = struct.unpack("<48i", f.read(48 * 4))
         if hi[0] != 0x56595631:
             raise ValueError(f"Invalid VYV1 magic 0x{hi[0] & 0xffffffff:08x} in {p}")
-        if hi[1] not in (1, 2, 3, 4):
+        if not 1 <= hi[1] <= FEATURE_VYV_VERSION:
             raise ValueError(f"Unsupported VYV version {hi[1]} in {p}")
         hd = struct.unpack("<36d", f.read(36 * 8))
         nat = hi[20]
@@ -476,6 +512,7 @@ def read_vyv1_header(vyv_path: str | Path) -> VYV1Header:
             ityp=tuple(ityp),
             nh=nh,
             version=hi[1],
+            unsupported_mask=hi[47] if hi[1] >= FEATURE_VYV_VERSION else 0,
         )
         return replace(header, exx_digest=_read_exx_digest(f, header)) if header.is_hybrid else header
 
@@ -536,18 +573,34 @@ def _parse_ph_input(input_text: str) -> tuple[tuple[float, float, float], bool, 
     return q_vec, epsil, tr2_ph
 
 
-def _fast_check_pw_eligible(system: DFTSystem) -> bool:
-    """Cheap pre-filter on QE input text before invoking pw.x EXPORT."""
+def _pw_ineligible_reason(system: DFTSystem) -> str:
+    """Cheap pre-filter on QE input text before invoking pw.x EXPORT. Empty when the deck may run."""
     if system.program != "pw" or system.depends_on is not None:
-        return False
-    txt = system.input_text
-    if re.search(r"input_dft\s*=\s*['\"].*(b3lyp|gaupbe)", txt, re.IGNORECASE):
-        return False
-    if re.search(r"calculation\s*=\s*['\"](relax|vc-relax|md|vc-md|nscf|bands)", txt, re.IGNORECASE):
-        return False
+        return "only standalone pw systems run in a batch"
+    txt = re.sub(r"!.*", "", system.input_text)
+    if m := re.search(r"input_dft\s*=\s*['\"].*(b3lyp|gaupbe)", txt, re.IGNORECASE):
+        return f"functional {m.group(1)} is not implemented"
+    if m := re.search(r"calculation\s*=\s*['\"](relax|vc-relax|md|vc-md|nscf|bands)", txt, re.IGNORECASE):
+        return f"calculation = '{m.group(1)}' is not an scf run (relax goes through run_relax_batch)"
     if re.search(r"K_POINTS\s*[\(\{]?\s*gamma", txt, re.IGNORECASE):
-        return False
-    return True
+        return "K_POINTS gamma (real wavefunctions) is not implemented: use 'K_POINTS automatic' with 1 1 1 0 0 0"
+    return ""
+
+
+def _failed_result(system: DFTSystem, message: str) -> DFTResult:
+    return DFTResult(
+        name=system.name, program=system.program, converged=False, job_done=False, returncode=1, wall_s=0.0,
+        error_message=message,
+    )
+
+
+def _qe_error(crash: Path, stderr: str) -> str:
+    """The message pw.x left in its CRASH file before it stopped."""
+    if not crash.is_file():
+        return stderr.strip() or "pw.x stopped without an error message"
+    lines = [" ".join(ln.split()) for ln in crash.read_text().splitlines()]
+    crash.unlink()
+    return " ".join(ln for ln in lines if ln and not ln.startswith(("%", "task #")))
 
 
 class QEStateExporter:
@@ -573,6 +626,7 @@ class QEStateExporter:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._tmpdir = self.cache_dir / "_tmp"
         self._tmpdir.mkdir(parents=True, exist_ok=True)
+        self._run_dir = Path(tempfile.mkdtemp(prefix="run_", dir=self._tmpdir))  # pw.x writes CRASH here
         self._nvhpc_env = discover_nvhpc_env()
         self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
@@ -596,6 +650,7 @@ class QEStateExporter:
             text=True,
             bufsize=1,
             env=env,
+            cwd=self._run_dir,
         )
         assert self._proc.stdout is not None
         while True:
@@ -621,7 +676,15 @@ class QEStateExporter:
 
     def export_system(self, system: DFTSystem) -> tuple[Path, VYV1Header]:
         """Export one DFTSystem via `pw.x` `init_run()` -> VYV1 binary file (cached)."""
-        pseudo_dir = system.pseudo_dir
+        state = self.try_export(system)
+        if isinstance(state, str):
+            raise RuntimeError(f"QEStateExporter failed for system {system.name}: {state}")
+        return state
+
+    def try_export(self, system: DFTSystem) -> tuple[Path, VYV1Header] | str:
+        """`export_system` that returns pw.x's error message instead of raising when the deck is rejected."""
+        deck_dir = re.search(r"pseudo_dir\s*=\s*['\"]([^'\"]*)['\"]", system.input_text, re.IGNORECASE)
+        pseudo_dir = system.pseudo_dir or (Path(deck_dir.group(1)).resolve() if deck_dir else None)
         digest = self._digest(system)
 
         with self._lock:
@@ -661,16 +724,20 @@ class QEStateExporter:
                 line = self._proc.stdout.readline()
                 if not line:
                     err = self._proc.stderr.read() if self._proc.stderr else ""
-                    self._proc = None
-                    raise RuntimeError(f"QEStateExporter died while exporting {system.name}:\n{err}")
+                    self._stop()
+                    vyv_path.unlink(missing_ok=True)
+                    return _qe_error(self._run_dir / "CRASH", err)
                 if line.startswith("VYVANSE_DONE"):
                     parts = line.strip().split()
                     rc = int(parts[1]) if len(parts) > 1 else 0
                     break
             if rc != 0 or not vyv_path.is_file():
-                raise RuntimeError(f"QEStateExporter failed (rc={rc}) for system {system.name}")
+                self._stop()
+                return f"pw.x EXPORT returned {rc}"
 
             hdr = read_vyv1_header(vyv_path)
+            if hdr.unsupported_mask:
+                self._stop()  # the next deck must not inherit the modules this one switched on
             self._header_cache[digest] = (vyv_path, hdr)
             return vyv_path, hdr
 
@@ -692,6 +759,7 @@ class QEStateExporter:
     def close(self) -> None:
         with self._lock:
             self._stop()
+            shutil.rmtree(self._run_dir, ignore_errors=True)
             if self._owns_cache and self.cache_dir.exists():
                 shutil.rmtree(self.cache_dir, ignore_errors=True)
 
@@ -700,6 +768,63 @@ class QEStateExporter:
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         self.close()
+
+
+def export_or_fail(
+    index: int, system: DFTSystem, exporter: QEStateExporter, forces: bool
+) -> ExportedSystem | DFTResult:
+    """Export one pw system, or the failed result that reports why it cannot run."""
+    reason = _pw_ineligible_reason(system)
+    if not reason:
+        state = exporter.try_export(system)
+        if isinstance(state, str):
+            reason = f"pw.x rejected the deck: {state}"
+        else:
+            reason = state[1].unsupported_reason or (state[1].forces_unsupported_reason if forces else "")
+            if not reason:
+                return ExportedSystem(index, system, *state)
+    return _failed_result(system, f"not run by the batched engine: {reason}")
+
+
+@dataclass
+class _PhononGroup:
+    """The ph systems that share one ground state, as (index in the batch, system)."""
+
+    entries: list[tuple[int, DFTSystem]]
+    q_points: list[tuple[float, float, float]]
+    epsil_flags: list[bool]
+    names: list[str]
+    tr2_ph: float
+
+
+def _phonon_groups(systems: Sequence[DFTSystem]) -> dict[str, _PhononGroup]:
+    pw_names = {s.name for s in systems if s.program != "ph"}
+    groups: dict[str, _PhononGroup] = {}
+    for idx, system in enumerate(systems):
+        if system.program != "ph":
+            continue
+        if system.depends_on not in pw_names:
+            raise ValueError(f"Phonon system '{system.name}' must set depends_on to a pw system in the batch.")
+        q_vec, epsil, tr2 = _parse_ph_input(system.input_text)
+        grp = groups.setdefault(system.depends_on, _PhononGroup([], [], [], [], 1.0e-12))
+        grp.entries.append((idx, system))
+        grp.q_points.append(q_vec)
+        grp.epsil_flags.append(epsil)
+        grp.names.append(system.name)
+        grp.tr2_ph = min(grp.tr2_ph, tr2)
+    return groups
+
+
+def _phonon_blocker(dep_name: str, exported: dict[str, ExportedSystem]) -> str:
+    """Why the phonons that depend on `dep_name` cannot run. Empty when they can."""
+    if dep_name not in exported:
+        return f"its ground state '{dep_name}' was not run"
+    hdr = exported[dep_name].header
+    if hdr.nspin != 1 or hdr.noncolin != 0:
+        return f"phonon DFPT needs a spin-unpolarized ground state, and '{dep_name}' is not"
+    if hdr.is_hybrid:
+        return "phonon DFPT has no EXX response for hybrid functionals"
+    return ""
 
 
 def _forces_buffer(header: VYV1Header, n: int) -> ctypes.Array[ctypes.c_double]:
@@ -736,14 +861,14 @@ def _make_dft_results(
         else:
             tot_mag = None
             abs_m = None
-        is_conv = bool(conv[i])
+        is_conv = conv[i] >= 1
         e_ry = float(etot[i])
         results.append(
             DFTResult(
                 name=name,
                 program="pw",
                 converged=is_conv,
-                job_done=True,
+                job_done=conv[i] >= 0,
                 returncode=0 if is_conv else 1,
                 wall_s=float(wall[i]),
                 qe_wall_s=float(wall[i]),
@@ -760,6 +885,7 @@ def _make_dft_results(
                 forces_ry_bohr=None if forces is None else [
                     list(forces[3 * (i * nat + na) : 3 * (i * nat + na) + 3]) for na in range(nat)
                 ],
+                error_message=ENGINE_NOTES.get(conv[i], ""),
             )
         )
     return results
@@ -795,6 +921,28 @@ class TensorBatchedDFT:
         gpus = discover_gpus()
         dev = next((g for g in gpus if g.index == gpu_id), None)
         self._total_vram_mb = dev.total_vram_mb if dev is not None else 143771
+
+    def _call_engine(self, name: str, run: Callable[[int, int], int], b_width: int) -> int:
+        """Run an engine entry point as `run(handle, batch width)`. Returns the batch width that worked.
+
+        When the GPU runs out of memory the engine is rebuilt, which frees its buffers, and the call is
+        repeated at half the width.
+        """
+        while True:
+            with self._lock:
+                if self._handle is None:
+                    raise RuntimeError("TensorBatchedDFT engine has been closed.")
+                rc = run(self._handle, b_width)
+                error = self._lib.vyvanse_batch_last_error().decode() if rc != 0 else ""
+                out_of_memory = "out of memory" in error or "bad_alloc" in error
+                if out_of_memory:
+                    self._lib.vyvanse_batch_destroy(self._handle)
+                    self._handle = self._lib.vyvanse_batch_create(self.gpu_id)
+            if rc == 0:
+                return b_width
+            if not out_of_memory or b_width == 1:
+                raise RuntimeError(f"{name} failed on GPU {self.gpu_id}: {error or f'rc={rc}, see stderr'}")
+            b_width //= 2
 
     def _get_exporter(self) -> QEStateExporter:
         if self._exporter is None:
@@ -848,28 +996,15 @@ class TensorBatchedDFT:
         mag = (ctypes.c_double * (4 * n))()
         wall = (ctypes.c_double * n)()
 
-        with self._lock:
-            if self._handle is None:
-                raise RuntimeError("TensorBatchedDFT engine has been closed.")
-            rc = self._lib.vyvanse_batch_run_files(
-                self._handle,
-                n,
-                c_paths,
-                b_width,
-                max_scf_iter,
-                1 if shared_template_mode else 0,
-                (ctypes.c_int * 6)(*header.fft_box),
-                conv,
-                iters,
-                etot,
-                ef,
-                dr2,
-                mag,
-                wall,
-                frc,
-            )
-        if rc != 0:
-            raise RuntimeError(f"vyvanse_batch_run_files failed with rc={rc} on GPU {self.gpu_id}")
+        fft_box = (ctypes.c_int * 6)(*header.fft_box)
+        b_width = self._call_engine(
+            "vyvanse_batch_run_files",
+            lambda handle, b: self._lib.vyvanse_batch_run_files(
+                handle, n, c_paths, b, max_scf_iter, 1 if shared_template_mode else 0, fft_box,
+                conv, iters, etot, ef, dr2, mag, wall, frc,
+            ),
+            b_width,
+        )
 
         results = _make_dft_results(
             names=names,
@@ -943,30 +1078,14 @@ class TensorBatchedDFT:
         wall = (ctypes.c_double * n_total)()
         setup_s = ctypes.c_double(0.0)
 
-        with self._lock:
-            if self._handle is None:
-                raise RuntimeError("TensorBatchedDFT engine has been closed.")
-            rc = self._lib.vyvanse_batch_run_perturbed(
-                self._handle,
-                str(template_vyv).encode("utf-8"),
-                n_total,
-                tau_ptr,
-                ang_ptr,
-                1 if disable_sym_on_disp else 0,
-                b_width,
-                max_scf_iter,
-                conv,
-                iters,
-                etot,
-                ef,
-                dr2,
-                mag,
-                wall,
-                ctypes.byref(setup_s),
-                frc,
-            )
-        if rc != 0:
-            raise RuntimeError(f"vyvanse_batch_run_perturbed failed with rc={rc} on GPU {self.gpu_id}")
+        b_width = self._call_engine(
+            "vyvanse_batch_run_perturbed",
+            lambda handle, b: self._lib.vyvanse_batch_run_perturbed(
+                handle, str(template_vyv).encode("utf-8"), n_total, tau_ptr, ang_ptr, 1 if disable_sym_on_disp else 0,
+                b, max_scf_iter, conv, iters, etot, ef, dr2, mag, wall, ctypes.byref(setup_s), frc,
+            ),
+            b_width,
+        )
 
         results = _make_dft_results(
             names=names,
@@ -1011,24 +1130,14 @@ class TensorBatchedDFT:
         eps_out = (ctypes.c_double * (n_q * 9))()
         wall = (ctypes.c_double * n_q)()
 
-        with self._lock:
-            if self._handle is None:
-                raise RuntimeError("TensorBatchedDFT engine has been closed.")
-            rc = self._lib.vyvanse_batch_run_phonon_dfpt(
-                self._handle,
-                str(vyv_path).encode("utf-8"),
-                n_q,
-                q_arr,
-                eps_arr,
-                float(tr2_ph),
-                conv,
-                iters,
-                freqs,
-                eps_out,
-                wall,
-            )
-        if rc != 0:
-            raise RuntimeError(f"vyvanse_batch_run_phonon_dfpt failed with rc={rc} on GPU {self.gpu_id}")
+        self._call_engine(
+            "vyvanse_batch_run_phonon_dfpt",
+            lambda handle, _: self._lib.vyvanse_batch_run_phonon_dfpt(
+                handle, str(vyv_path).encode("utf-8"), n_q, q_arr, eps_arr, float(tr2_ph),
+                conv, iters, freqs, eps_out, wall,
+            ),
+            1,
+        )
 
         results: list[DFTResult] = []
         for iq in range(n_q):
@@ -1218,28 +1327,20 @@ class TensorBatchedDFT:
         t_start = time.perf_counter()
 
         out_results: list[DFTResult | None] = [None] * n_total
-        exported: list[ExportedSystem] = []
-        sys_by_name: dict[str, DFTSystem] = {s.name: s for s in systems}
-        exported_by_name: dict[str, tuple[Path, VYV1Header]] = {}
-        ph_groups: dict[str, list[tuple[int, DFTSystem]]] = {}
+        ph_groups = _phonon_groups(systems)
 
         t_exp0 = time.perf_counter()
         exporter = self._get_exporter()
+        exported: list[ExportedSystem] = []
         for idx, sys_obj in enumerate(systems):
             if sys_obj.program == "ph":
-                if not sys_obj.depends_on or sys_obj.depends_on not in sys_by_name:
-                    raise ValueError(
-                        f"Phonon system '{sys_obj.name}' must set depends_on to a pw system in the batch."
-                    )
-                ph_groups.setdefault(sys_obj.depends_on, []).append((idx, sys_obj))
                 continue
-            if not _fast_check_pw_eligible(sys_obj):
-                raise ValueError(f"System '{sys_obj.name}' is not supported by TensorBatchedDFT.")
-            vyv_path, hdr = exporter.export_system(sys_obj)
-            if not hdr.is_supported:
-                raise ValueError(f"System '{sys_obj.name}' unsupported: {hdr.unsupported_reason}")
-            exported_by_name[sys_obj.name] = (vyv_path, hdr)
-            exported.append(ExportedSystem(idx, sys_obj, vyv_path, hdr))
+            state = export_or_fail(idx, sys_obj, exporter, forces)
+            if isinstance(state, ExportedSystem):
+                exported.append(state)
+            else:
+                out_results[idx] = state
+        exported_by_name = {e.system.name: e for e in exported}
         export_s = time.perf_counter() - t_exp0
 
         max_b_used = 1
@@ -1260,27 +1361,17 @@ class TensorBatchedDFT:
                     out_results[e.index] = res
 
             # Solve all grouped phonon DFPT systems in true multi-q GPU batches!
-            for dep_name, ph_entries in ph_groups.items():
-                dep_vyv, dep_hdr = exported_by_name[dep_name]
-                if dep_hdr.nspin != 1 or dep_hdr.noncolin != 0 or dep_hdr.gamma_only != 0:
-                    raise ValueError(
-                        f"Phonon DFPT prerequisite '{dep_name}' requires spin-unpolarized k-mesh SCF."
-                    )
-                q_pts: list[tuple[float, float, float]] = []
-                eps_flags: list[bool] = []
-                p_names: list[str] = []
-                min_tr2 = 1.0e-12
-                for _, ph_sys in ph_entries:
-                    qv, ep, t2 = _parse_ph_input(ph_sys.input_text)
-                    q_pts.append(qv)
-                    eps_flags.append(ep)
-                    p_names.append(ph_sys.name)
-                    min_tr2 = min(min_tr2, t2)
+            for dep_name, grp in ph_groups.items():
+                if blocker := _phonon_blocker(dep_name, exported_by_name):
+                    for orig_idx, ph_sys in grp.entries:
+                        out_results[orig_idx] = _failed_result(ph_sys, f"not run by the batched engine: {blocker}")
+                    continue
+                dep = exported_by_name[dep_name]
                 ph_res = self._run_phonon_raw(
-                    dep_vyv, dep_hdr, q_pts, eps_flags, p_names, tr2_ph=min_tr2
+                    dep.vyv_path, dep.header, grp.q_points, grp.epsil_flags, grp.names, tr2_ph=grp.tr2_ph
                 )
-                max_b_used = max(max_b_used, len(ph_entries) * 3 * dep_hdr.nat)
-                for (orig_idx, _), res in zip(ph_entries, ph_res):
+                max_b_used = max(max_b_used, len(grp.entries) * 3 * dep.header.nat)
+                for (orig_idx, _), res in zip(grp.entries, ph_res):
                     out_results[orig_idx] = res
 
             solve_wall_s = time.perf_counter() - t_solve0
@@ -1603,42 +1694,28 @@ class MultiGPUTensorPool:
         # Parallel export across per-GPU exporters!
         t_exp0 = time.perf_counter()
         out_results: list[DFTResult | None] = [None] * n_total
+        ph_groups = _phonon_groups(systems)
         exported: list[ExportedSystem] = []
-        sys_by_name: dict[str, DFTSystem] = {s.name: s for s in systems}
-        exported_by_name: dict[str, tuple[Path, VYV1Header]] = {}
-        ph_groups: dict[str, list[tuple[int, DFTSystem]]] = {}
-
-        eligible: list[tuple[int, DFTSystem]] = []
-        for idx, sys_obj in enumerate(systems):
-            if sys_obj.program == "ph":
-                if not sys_obj.depends_on or sys_obj.depends_on not in sys_by_name:
-                    raise ValueError(
-                        f"Phonon system '{sys_obj.name}' must set depends_on to a pw system in the batch."
-                    )
-                ph_groups.setdefault(sys_obj.depends_on, []).append((idx, sys_obj))
-            elif _fast_check_pw_eligible(sys_obj):
-                eligible.append((idx, sys_obj))
-            else:
-                raise ValueError(f"System '{sys_obj.name}' is not supported by MultiGPUTensorPool.")
-
-        def _export_one(item: tuple[int, DFTSystem], g_idx: int) -> tuple[int, DFTSystem, Path, VYV1Header]:
-            idx, sys_obj = item
-            vp, hdr = self.engines[g_idx]._get_exporter().export_system(sys_obj)
-            return idx, sys_obj, vp, hdr
-
-        if eligible:
-            n_exp = min(len(self.engines), len(eligible))
+        pw_items = [(idx, s) for idx, s in enumerate(systems) if s.program != "ph"]
+        if pw_items:
+            n_exp = min(len(self.engines), len(pw_items))
+            owner: dict[str, int] = {}  # one exporter per distinct deck: two must not write the same state file
             with concurrent.futures.ThreadPoolExecutor(max_workers=n_exp) as ex:
                 futs = [
-                    ex.submit(_export_one, item, i % n_exp)
-                    for i, item in enumerate(eligible)
+                    ex.submit(
+                        export_or_fail, idx, sys_obj,
+                        self.engines[owner.setdefault(QEStateExporter._digest(sys_obj), len(owner) % n_exp)]._get_exporter(),
+                        forces,
+                    )
+                    for idx, sys_obj in pw_items
                 ]
-                for f in futs:
-                    idx, sys_obj, vp, hdr = f.result()
-                    if not hdr.is_supported:
-                        raise ValueError(f"System '{sys_obj.name}' unsupported: {hdr.unsupported_reason}")
-                    exported_by_name[sys_obj.name] = (vp, hdr)
-                    exported.append(ExportedSystem(idx, sys_obj, vp, hdr))
+                for (idx, _), f in zip(pw_items, futs):
+                    state = f.result()
+                    if isinstance(state, ExportedSystem):
+                        exported.append(state)
+                    else:
+                        out_results[idx] = state
+        exported_by_name = {e.system.name: e for e in exported}
         export_s = time.perf_counter() - t_exp0
 
         total_b_active = 0
@@ -1678,22 +1755,14 @@ class MultiGPUTensorPool:
                             out_results[orig_idx] = res
 
             # Solve all grouped phonon DFPT systems sharded across GPUs in parallel!
-            for dep_name, ph_entries in ph_groups.items():
-                dep_vyv, dep_hdr = exported_by_name[dep_name]
-                if dep_hdr.nspin != 1 or dep_hdr.noncolin != 0 or dep_hdr.gamma_only != 0:
-                    raise ValueError(
-                        f"Phonon DFPT prerequisite '{dep_name}' requires spin-unpolarized k-mesh SCF."
-                    )
-                q_pts: list[tuple[float, float, float]] = []
-                eps_flags: list[bool] = []
-                p_names: list[str] = []
-                min_tr2 = 1.0e-12
-                for _, ph_sys in ph_entries:
-                    qv, ep, t2 = _parse_ph_input(ph_sys.input_text)
-                    q_pts.append(qv)
-                    eps_flags.append(ep)
-                    p_names.append(ph_sys.name)
-                    min_tr2 = min(min_tr2, t2)
+            for dep_name, grp in ph_groups.items():
+                ph_entries = grp.entries
+                if blocker := _phonon_blocker(dep_name, exported_by_name):
+                    for orig_idx, ph_sys in ph_entries:
+                        out_results[orig_idx] = _failed_result(ph_sys, f"not run by the batched engine: {blocker}")
+                    continue
+                dep_vyv, dep_hdr = exported_by_name[dep_name].vyv_path, exported_by_name[dep_name].header
+                q_pts, eps_flags, p_names, min_tr2 = grp.q_points, grp.epsil_flags, grp.names, grp.tr2_ph
 
                 n_q_grp = len(ph_entries)
                 n_ph_g = min(n_gpus, n_q_grp)

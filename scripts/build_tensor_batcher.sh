@@ -12,8 +12,9 @@ echo "[build_tensor_batcher] Compiling $SRC -> $OUT (arch=$GPU_ARCH)"
 nvcc -O3 -std=c++17 -arch="$GPU_ARCH" -shared -Xcompiler -fPIC \
     -Xlinker -rpath,"$CUDADIR/lib64" \
     -Xlinker -rpath,"$NVHPC/math_libs/lib64" \
-    "$SRC" -o "$OUT" \
+    "$SRC" -o "$OUT.new" \
     -L"$CUDADIR/lib64" -L"$NVHPC/math_libs/lib64" \
     -lcufft -lcublas -lcusolver
+mv "$OUT.new" "$OUT"  # atomic: a process that has the old library loaded keeps it
 
 echo "[build_tensor_batcher] Done: $OUT"

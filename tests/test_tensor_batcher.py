@@ -39,7 +39,7 @@ from vyvanse_sim.tensor_batcher import (
     SystemBucket,
     TensorBatchedDFT,
     VYV1Header,
-    _fast_check_pw_eligible,
+    _pw_ineligible_reason,
     choose_batch_width,
     make_buckets,
     padded_header,
@@ -261,13 +261,11 @@ def test_shard_buckets_covers_every_system_once() -> None:
 
 
 def test_fast_pw_eligibility_filter() -> None:
-    assert _fast_check_pw_eligible(_make_si_nc_template())
-    assert _fast_check_pw_eligible(_make_si_uspp_template())
-    assert _fast_check_pw_eligible(_make_si_hse_soc_template())
-    assert not _fast_check_pw_eligible(DFTSystem(name="ph", input_text="&INPUTPH\n/", program="ph"))
-    assert not _fast_check_pw_eligible(
-        DFTSystem(name="relax", input_text="&CONTROL\n calculation='relax'\n/")
-    )
+    assert not _pw_ineligible_reason(_make_si_nc_template())
+    assert not _pw_ineligible_reason(_make_si_uspp_template())
+    assert not _pw_ineligible_reason(_make_si_hse_soc_template())
+    assert _pw_ineligible_reason(DFTSystem(name="ph", input_text="&INPUTPH\n/", program="ph"))
+    assert "relax" in _pw_ineligible_reason(DFTSystem(name="relax", input_text="&CONTROL\n calculation='relax'\n/"))
 
 
 def test_nc_scf_single_and_multi_gpu_parity() -> None:
@@ -450,6 +448,44 @@ def test_mixed_functional_batch_matches_pw() -> None:
         results = eng.run_systems(systems).results
     for r, e_ref in zip(results, pw_ref.values()):
         assert abs(r.free_energy_ry - e_ref) < 1e-6
+
+
+def test_unrunnable_systems_fail_alone() -> None:
+    """A deck the engine cannot run reports why, and the rest of its batch still runs."""
+    if not discover_gpus():
+        _skip("No GPUs discovered")
+        return
+    good = _make_si_nc_template((2, 2, 2))
+    text = good.input_text
+    bad = {
+        "d2": text.replace("nosym = .true.,", "nosym = .true., vdw_corr = 'grimme-d2',"),
+        "gamma": text.replace("K_POINTS (automatic)\n  2 2 2 0 0 0", "K_POINTS gamma"),
+        "no_pseudo": text.replace("Si_r.upf", "missing.upf"),
+    }
+    systems = [good, *(replace(good, name=n, input_text=t) for n, t in bad.items()), replace(good, name="again")]
+    with TensorBatchedDFT(0) as eng:
+        results = eng.run_systems(systems).results
+    assert [r.converged for r in results] == [True, False, False, False, True]
+    for r, reason in zip(results[1:4], ("dispersion correction", "K_POINTS gamma", "missing.upf not found")):
+        assert reason in r.error_message
+
+
+def test_smearing_fermi_level_matches_pw() -> None:
+    """Cold smearing narrower than the gap has a second, wrong Fermi level that plain bisection finds."""
+    if not discover_gpus():
+        _skip("No GPUs discovered")
+        return
+    base = _make_si_nc_template()
+    smeared = "nosym = .true., occupations = 'smearing', smearing = '{}', degauss = {}, nbnd = 10,"
+    systems = [
+        replace(base, name=f"{kind}_{width}", input_text=base.input_text.replace("nosym = .true.,", smeared.format(kind, width)))
+        for kind, width in (("mv", 0.005), ("mp", 0.02))
+    ]
+    with TensorBatchedDFT(0) as eng:
+        cold, paxton = eng.run_systems(systems).results
+    assert cold.converged and abs(cold.free_energy_ry - (-16.87897884)) < 1e-7  # pw.x
+    # pw.x accepts a Fermi level that misses the electron count here; the engine says so
+    assert paxton.converged and "electron count" in paxton.error_message
 
 
 def test_ultrasoft_noncollinear_matches_pw() -> None:

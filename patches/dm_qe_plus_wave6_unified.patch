@@ -1869,6 +1869,96 @@ index 673302cc5..5bedb62dc 100644
           idum = MIN( ABS(irand), idum) 
           first=.true.
        END IF
+diff --git a/Modules/read_pseudo.f90 b/Modules/read_pseudo.f90
+index bfdf54953..c90f25006 100644
+--- a/Modules/read_pseudo.f90
++++ b/Modules/read_pseudo.f90
+@@ -22,12 +22,20 @@ MODULE read_pseudo_mod
+   USE uspp_param,   ONLY: upf
+   USE uspp,         ONLY: okvan, nlcc_any
+   !! global variables modified on output 
++  USE pseudo_types, ONLY: pseudo_upf
+   ! 
+   IMPLICIT NONE
+   SAVE
+   PRIVATE
+   !
+-  PUBLIC :: readpp, check_order
++  PUBLIC :: readpp, check_order, upf_cache_on
++  !
++  LOGICAL :: upf_cache_on = .FALSE.
++  !! keep the parsed PP files between calls of readpp: for a process that reads many inputs
++  INTEGER, PARAMETER :: upf_cache_max = 64
++  INTEGER :: upf_cache_n = 0
++  TYPE(pseudo_upf), ALLOCATABLE :: upf_cache(:)
++  CHARACTER(len=512), ALLOCATABLE :: upf_cache_file(:)
+   !
+   CONTAINS
+   !
+@@ -65,7 +73,9 @@ SUBROUTINE readpp ( input_dft, printout, ecutwfc_pp, ecutrho_pp )
+   CHARACTER(len=512) :: file_pseudo
+   ! file name complete with path
+   LOGICAL :: printout_ = .FALSE., exst
+-  INTEGER :: ierr, nt, nb, ir, ios
++  INTEGER :: ierr, nt, nb, ir, ios, ic, jc
++  CHARACTER(len=32) :: md5_now
++  LOGICAL :: is_gth
+   INTEGER :: iexch_, icorr_, igcx_, igcc_, inlc_
+   INTEGER :: iexch1, icorr1, igcx1, igcc1, inlc1
+   !
+@@ -120,6 +130,22 @@ SUBROUTINE readpp ( input_dft, printout, ecutwfc_pp, ecutrho_pp )
+                        & ' from file :',/,3X,A)") nt, TRIM(file_pseudo)
+      END IF
+      !
++     ! a file that was parsed before and has not changed since is copied from the cache
++     !
++     ic = 0
++     IF ( upf_cache_on ) THEN
++        CALL md5_from_file( file_pseudo, md5_now )
++        DO jc = 1, upf_cache_n
++           IF ( upf_cache_file(jc) == file_pseudo ) ic = jc
++        END DO
++        IF ( ic > 0 ) THEN
++           IF ( upf_cache(ic)%md5_cksum == md5_now ) THEN
++              upf(nt) = upf_cache(ic)
++              CYCLE
++           END IF
++        END IF
++     END IF
++     !
+      IF ( ionode ) THEN
+         !
+         CALL  read_ps_new( file_pseudo, upf(nt), printout_, ierr )
+@@ -128,6 +154,7 @@ SUBROUTINE readpp ( input_dft, printout, ecutwfc_pp, ecutrho_pp )
+      END IF
+      !
+      CALL mp_bcast (ierr,ionode_id,intra_image_comm)
++     is_gth = ( ierr == -7 )
+      !
+      IF ( ierr == -7 ) THEN
+         CALL  readgth( file_pseudo, nt, upf(nt), ierr )
+@@ -151,6 +178,21 @@ SUBROUTINE readpp ( input_dft, printout, ecutwfc_pp, ecutrho_pp )
+      !
+      CALL md5_from_file(file_pseudo, upf(nt)%md5_cksum)
+      !
++     ! GTH files also fill tables of m_gth that are indexed by species: not cached
++     !
++     IF ( upf_cache_on .AND. .NOT. is_gth ) THEN
++        IF ( .NOT. ALLOCATED( upf_cache ) ) &
++           ALLOCATE( upf_cache(upf_cache_max), upf_cache_file(upf_cache_max) )
++        IF ( ic == 0 .AND. upf_cache_n < upf_cache_max ) THEN
++           upf_cache_n = upf_cache_n + 1
++           ic = upf_cache_n
++        END IF
++        IF ( ic > 0 ) THEN
++           upf_cache(ic) = upf(nt)
++           upf_cache_file(ic) = file_pseudo
++        END IF
++     END IF
++     !
+   END DO
+   !
+   ! end of PP reading - now set up more variables
 diff --git a/PW/src/Makefile b/PW/src/Makefile
 index 33b13248d..9b251e4e7 100644
 --- a/PW/src/Makefile
@@ -3986,10 +4076,10 @@ index 7524f46f7..6c8260616 100644
  END MODULE paw_exx
  !=----------------------------------------------------------------------------=!
 diff --git a/PW/src/pwscf.f90 b/PW/src/pwscf.f90
-index a89712727..5c0130802 100644
+index a89712727..f62237ef0 100644
 --- a/PW/src/pwscf.f90
 +++ b/PW/src/pwscf.f90
-@@ -37,9 +37,25 @@ PROGRAM pwscf
+@@ -37,9 +37,26 @@ PROGRAM pwscf
    !! @bug
    !! No bug.
    !!
@@ -4009,6 +4099,7 @@ index a89712727..5c0130802 100644
 +  USE funct,                ONLY : reset_funct
 +  USE qe_gpu_accel_mod,     ONLY : qe_accel_reset_job
 +  USE qe_batch_export_mod,  ONLY : run_pwscf_export
++  USE read_pseudo_mod,      ONLY : upf_cache_on
 +  USE beta_mod,             ONLY : deallocate_tab_beta
 +  USE qrad_mod,             ONLY : deallocate_tab_qrad
 +  USE rhoat_mod,            ONLY : deallocate_tab_rhoat
@@ -4018,7 +4109,7 @@ index a89712727..5c0130802 100644
    USE command_line_options, ONLY : input_file_, command_line, nimage_
    USE upf_utils,            ONLY : matches
    !
-@@ -53,9 +69,104 @@ PROGRAM pwscf
+@@ -53,9 +70,105 @@ PROGRAM pwscf
    !! Status at exit
    LOGICAL :: use_images
    !! true if running "manypw.x"
@@ -4038,6 +4129,7 @@ index a89712727..5c0130802 100644
 +  CALL GET_ENVIRONMENT_VARIABLE( 'QE_BATCH_DAEMON', daemon_env, STATUS=daemon_stat )
 +  IF ( daemon_stat == 0 .AND. TRIM(daemon_env) == '1' ) THEN
 +     ctrl_out = stdout
++     upf_cache_on = .TRUE.
 +     IF ( ionode ) THEN
 +        WRITE( ctrl_out, '(A)' ) 'VYVANSE_READY'
 +        FLUSH( ctrl_out )

@@ -161,9 +161,8 @@
         std::vector<HostSystemState> gs_vec(1, tmpl);
         std::vector<ResultRecord> gs_recs;
         int rc = run_inflight_batch(1, 1, std::max(100, tmpl.niter), gs_vec, false, gs_recs);
-        if (rc != 0 || !gs_recs[0].converged) {
-            fprintf(stderr, "[vyv_dfpt] Ground-state SCF failed (rc=%d, conv=%d)\n", rc, gs_recs.empty() ? 0 : gs_recs[0].converged);
-            return -5;
+        if (rc != 0 || gs_recs[0].converged < 1) {
+            throw std::runtime_error("the ground-state SCF of the phonon run did not converge");
         }
 
         // Copy converged ground-state rho_r, rho_g, veff_p, vrs, deeq into dedicated DFPT buffers

@@ -27,10 +27,22 @@ CONTAINS
     USE gvect,                ONLY : ngm, gstart, g, gg, mill, igtongl, ngl, gl, gcutm, ecutrho
     USE gvecs,                ONLY : ngms, doublegrid
     USE gvecw,                ONLY : ecutwfc
-    USE klist,                ONLY : nks, xk, wk, ngk, igk_k, nelec, lgauss, degauss, ngauss
+    USE klist,                ONLY : nks, xk, wk, ngk, igk_k, nelec, lgauss, degauss, ngauss, &
+                                     ltetra, two_fermi_energies
+    USE fixed_occ,            ONLY : tfixed_occ, one_atom_occupations
+    USE paw_variables,        ONLY : okpaw
+    USE ldaU,                 ONLY : lda_plus_u
+    USE extfield,             ONLY : tefield, gate
+    USE bp,                   ONLY : lelfield
+    USE martyna_tuckerman,    ONLY : do_comp_mt
+    USE esm,                  ONLY : do_comp_esm
+    USE Coul_cut_2D,          ONLY : do_cutoff_2D
+    USE fcp_module,           ONLY : lfcp
+    USE gcscf_module,         ONLY : lgcscf
+    USE funct,                ONLY : dft_is_nonlocc
     USE wvfct,                ONLY : nbnd, npwx
     USE lsda_mod,             ONLY : nspin, isk
-    USE noncollin_module,     ONLY : noncolin, domag, lspinorb, npol, colin_mag, lsign, ux
+    USE noncollin_module,     ONLY : noncolin, domag, lspinorb, npol, colin_mag, lsign, ux, i_cons
     USE uspp,                 ONLY : nkb, okvan, ofsbeta, deeq, deeq_nc, &
                                      dvan, dvan_so, qq_nt, qq_so, &
                                      indv, nhtol, nhtolm, nlx, lpx, lpl, ap
@@ -42,7 +54,8 @@ CONTAINS
     USE vlocal,               ONLY : strf, vloc
     USE scf,                  ONLY : rho, rho_core, rhog_core, vltot, vrs
     USE wavefunctions,        ONLY : evc
-    USE control_flags,        ONLY : tr2, mixing_beta, niter, nmix, gamma_only, use_gpu
+    USE control_flags,        ONLY : tr2, mixing_beta, niter, nmix, gamma_only, use_gpu, &
+                                     llondon, ldftd3, lxdm, ts_vdw, mbd_vdw, sic, scissor
     USE check_stop,           ONLY : check_stop_init
     USE qmmm,                 ONLY : qmmm_initialization, qmmm_update_positions
     USE symm_base,            ONLY : nsym, s, sr, invs, ft, t_rev, sname, irt, d1, d2, d3
@@ -56,7 +69,8 @@ CONTAINS
                                      exxdiv, grid_factor, x_gamma_extrapolation, &
                                      use_regularization, yukawa, erfc_scrlen, erf_scrlen, &
                                      gau_scrlen, exx_divergence, exx_set_symm
-    USE qe_gpu_accel_mod,     ONLY : qe_accel_init_env, qe_accel_evc_cache
+    USE qe_gpu_accel_mod,     ONLY : qe_accel_init_env, qe_accel_evc_cache, qe_mc_pbe_enabled, &
+                                     qe_opencore_4f_enabled
     USE qe_gpu_wrappers,      ONLY : init_us_2_sp_acc, qe_call_evc_cache_get
 
     IMPLICIT NONE
@@ -83,7 +97,8 @@ CONTAINS
     REAL(C_DOUBLE), ALLOCATABLE :: qgrid_dfpt(:), q2grid_dfpt(:), tab_beta_exp(:,:,:)
     REAL(C_DOUBLE), ALLOCATABLE :: tab_vloc_exp(:,:), vloc_tmp(:), tab_rhc_exp(:,:), aux_r(:), dpqq_exp(:,:,:,:)
     COMPLEX(C_DOUBLE_COMPLEX), ALLOCATABLE :: vkb_sp_tmp(:,:,:), evc_h(:,:), qgm0(:,:,:)
-    LOGICAL :: is_hyb
+    LOGICAL :: is_hyb, gga_sign
+    LOGICAL :: unsupported(15)
 
     exit_status = 0
 
@@ -104,7 +119,7 @@ CONTAINS
 
     hdr_i = 0
     hdr_i(1)  = INT(Z'56595631', C_INT32_T)  ! 'VYV1' magic
-    hdr_i(2)  = 4                            ! format version 4 (USPP + EXX + DFPT radial tables + atomic charge)
+    hdr_i(2)  = 5                            ! format version 5 (version 4 plus the unsupported-feature mask)
     hdr_i(3)  = dfftp%nr1
     hdr_i(4)  = dfftp%nr2
     hdr_i(5)  = dfftp%nr3
@@ -149,7 +164,21 @@ CONTAINS
     hdr_i(44) = xclib_get_ID('GGA', 'CORR')
     hdr_i(45) = MERGE(1, 0, is_hyb)
     hdr_i(46) = colin_mag
-    hdr_i(47) = MERGE(1, 0, lsign)
+    ! lsign and ux are only set (by compute_ux) for noncollinear magnetic GGA; otherwise they hold a previous deck's values
+    gga_sign = noncolin .AND. domag .AND. xclib_dft_is('gradient')
+    hdr_i(47) = MERGE(1, 0, gga_sign .AND. lsign)
+
+    ! Physics the batched engine leaves out; bit order matches UNSUPPORTED_FEATURES in tensor_batcher.py
+    unsupported = (/ okpaw, lda_plus_u, &
+                     llondon .OR. ldftd3 .OR. lxdm .OR. ts_vdw .OR. mbd_vdw, &
+                     ltetra, two_fermi_energies, tfixed_occ .OR. one_atom_occupations, &
+                     tefield .OR. gate .OR. lelfield, &
+                     do_comp_mt .OR. do_comp_esm .OR. do_cutoff_2D, &
+                     i_cons /= 0, lfcp .OR. lgcscf, xclib_dft_is('meta'), dft_is_nonlocc(), &
+                     sic .OR. scissor, qe_mc_pbe_enabled, qe_opencore_4f_enabled /)
+    DO ih = 1, SIZE(unsupported)
+       IF ( unsupported(ih) ) hdr_i(48) = IBSET( hdr_i(48), ih - 1 )
+    END DO
 
     hdr_d = 0.0_C_DOUBLE
     hdr_d(1)  = alat
@@ -166,7 +195,7 @@ CONTAINS
     hdr_d(12) = gcutm
     hdr_d(13:21) = RESHAPE( at(1:3, 1:3), (/ 9 /) )
     hdr_d(22:30) = RESHAPE( bg(1:3, 1:3), (/ 9 /) )
-    hdr_d(31:33) = ux(1:3)
+    IF ( gga_sign ) hdr_d(31:33) = ux(1:3)
 
     ALLOCATE( ityp32(nat), nh32(nsp), ofs32(nat), nlcc32(nsp) )
     ityp32 = ityp(1:nat) - 1
@@ -565,7 +594,7 @@ CONTAINS
        WRITE(u) rhoat_at(1:ngl, 1:nsp)
 
        ! End sentinel
-       i32_tmp = INT(Z'454E4434', C_INT32_T)  ! 'END4'
+       i32_tmp = INT(Z'454E4435', C_INT32_T)  ! 'END5'
        WRITE(u) i32_tmp
        FLUSH(u)
        CLOSE(u)

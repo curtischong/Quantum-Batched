@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Sequence
 
-from vyvanse_sim.tensor_batcher import TensorBatchedDFT, read_vyv1_tau
+from vyvanse_sim.tensor_batcher import TensorBatchedDFT, export_or_fail, read_vyv1_tau
 from vyvanse_sim.types import DFTResult, DFTSystem
 
 TRUST_INI_BOHR = 0.5
@@ -114,11 +114,15 @@ def run_relax_batch(
     a trust-radius BFGS in cartesian coordinates, so the path differs from pw.x; the minimum does not.
     """
     exporter = engine._get_exporter()
-    states: list[_Relaxing] = []
-    for system in systems:
-        vyv_path, header = exporter.export_system(replace(system, input_text=_scf_deck(system.input_text)))
+    outcomes: list[_Relaxing | DFTResult] = []
+    for idx, system in enumerate(systems):
+        state = export_or_fail(idx, replace(system, input_text=_scf_deck(system.input_text)), exporter, True)
+        if isinstance(state, DFTResult):
+            outcomes.append(state)
+            continue
+        vyv_path, header = state.vyv_path, state.header
         rows = [ln.split() for ln in _position_block(system.input_text, header.nat).group(1).splitlines()]
-        states.append(
+        outcomes.append(
             _Relaxing(
                 system=system,
                 labels=[r[0] for r in rows],
@@ -132,6 +136,7 @@ def run_relax_batch(
             )
         )
 
+    states = [st for st in outcomes if isinstance(st, _Relaxing)]
     while active := [st for st in states if st.result is None]:
         decks = [replace(st.system, input_text=_deck_at(st)) for st in active]
         results = engine.run_systems(decks, batch_width=batch_width, max_scf_iter=max_scf_iter, forces=True).results
@@ -141,11 +146,14 @@ def run_relax_batch(
             st.scf_iters += res.scf_iters or 0
             st.wall_s += res.wall_s
             pos_alat = [[x / st.alat for x in st.pos[3 * na : 3 * na + 3]] for na in range(len(st.labels))]
-            assert res.free_energy_ry is not None and res.forces_ry_bohr is not None
-            done = res.converged and _advance(st, res.free_energy_ry, [x for atom in res.forces_ry_bohr for x in atom])
+            done = False
+            if res.converged:
+                assert res.free_energy_ry is not None and res.forces_ry_bohr is not None
+                done = _advance(st, res.free_energy_ry, [x for atom in res.forces_ry_bohr for x in atom])
             if done or not res.converged or st.n_steps >= st.max_steps:
                 st.result = replace(
                     res, converged=done, returncode=0 if done else 1, positions_alat=pos_alat,
                     relax_steps=st.n_steps, scf_iters=st.scf_iters, wall_s=st.wall_s,
                 )
-    return [st.result for st in states if st.result is not None]
+    results = [st if isinstance(st, DFTResult) else st.result for st in outcomes]
+    return [r for r in results if r is not None]
