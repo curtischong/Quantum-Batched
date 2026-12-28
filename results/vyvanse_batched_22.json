@@ -1,0 +1,2392 @@
+{
+  "batched": [
+    {
+      "total_wall_s": 255.8801,
+      "export_s": {
+        "hcp_co_12_z": 1.8207976752892137,
+        "hcp_co_12_a90": 1.9978736881166697,
+        "yco5_6_z": 2.3199792094528675,
+        "yco5_6_a90": 3.5631665904074907,
+        "yfe11ti_2_z": 2.2180336313322186,
+        "yco5_10_z": 4.6901276502758265,
+        "yfe11ti_4_z": 6.187839657068253,
+        "fe32_soc_z": 4.017922484315932,
+        "fe64_soc_z": 18.160621686838567,
+        "si_hse_soc_4k": 0.390698024071753,
+        "si_hse_soc_6k": 0.34710890613496304,
+        "au_hse_soc_4k": 0.38869347143918276,
+        "mos2_1l_hse_soc": 0.6501888474449515,
+        "co_hse_soc_mag": 0.21511172596365213,
+        "co_hse_soc_mag_q1": 0.18462407775223255,
+        "si_hse_us_col": 0.9064581179991364,
+        "si8_hse_us_4k": 1.4494663830846548,
+        "si_hse_nc_10k": 0.5022049117833376,
+        "mos2_1l_hse_col": 0.4323467379435897,
+        "fe16_col_pbe": 3.2011038726195693,
+        "si_pw_prereq": 0.7417994420975447
+      },
+      "buckets": [
+        {
+          "kind": "scf",
+          "names": [
+            "hcp_co_12_z",
+            "hcp_co_12_a90"
+          ],
+          "wall_s": 5.130363172851503,
+          "batch_width": 2
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "yco5_6_z",
+            "yco5_6_a90",
+            "yco5_10_z"
+          ],
+          "wall_s": 22.43064074125141,
+          "batch_width": 3
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "yfe11ti_2_z",
+            "yfe11ti_4_z"
+          ],
+          "wall_s": 35.27517210878432,
+          "batch_width": 2
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "fe32_soc_z"
+          ],
+          "wall_s": 18.303386976011097,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "fe64_soc_z"
+          ],
+          "wall_s": 84.75049069430679,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_soc_4k"
+          ],
+          "wall_s": 0.34226170647889376,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_soc_6k"
+          ],
+          "wall_s": 0.5112514514476061,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "au_hse_soc_4k"
+          ],
+          "wall_s": 0.7627844111993909,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "mos2_1l_hse_soc"
+          ],
+          "wall_s": 3.636179612018168,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "co_hse_soc_mag"
+          ],
+          "wall_s": 6.31479855068028,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "co_hse_soc_mag_q1"
+          ],
+          "wall_s": 0.802210496738553,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_us_col"
+          ],
+          "wall_s": 0.6523450082167983,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si8_hse_us_4k"
+          ],
+          "wall_s": 10.328902741894126,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_nc_10k"
+          ],
+          "wall_s": 0.501816495321691,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "mos2_1l_hse_col"
+          ],
+          "wall_s": 1.1217390736564994,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "fe16_col_pbe"
+          ],
+          "wall_s": 5.845912576653063,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_pw_prereq"
+          ],
+          "wall_s": 0.17456781957298517,
+          "batch_width": 1
+        },
+        {
+          "kind": "dfpt",
+          "names": [
+            "si_ph_gamma",
+            "si_ph_q"
+          ],
+          "wall_s": 3.7625691387802362,
+          "batch_width": 12
+        }
+      ],
+      "jobs": [
+        {
+          "name": "hcp_co_12_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 4.4228,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 2.793422164,
+          "energy_ry": -612.0657112209,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "hcp_co_12_a90",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 4.5999,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 2.699810925,
+          "energy_ry": -612.0657120655771,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yco5_6_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 9.8337,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 13.717584334,
+          "energy_ry": -1611.8080151183267,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yco5_6_a90",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 11.0769,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 13.825077216,
+          "energy_ry": -1611.8079177609472,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yfe11ti_2_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 19.8924,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 25.941892379,
+          "energy_ry": -2957.4635838362537,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yco5_10_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 12.2038,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 13.171041584,
+          "energy_ry": -1611.8065550550662,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yfe11ti_4_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 23.8622,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 25.587922591,
+          "energy_ry": -2957.448729441545,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "fe32_soc_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 22.3581,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 14.312148249,
+          "energy_ry": -8020.488038746351,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "fe64_soc_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 102.9479,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 75.254486805,
+          "energy_ry": -16039.770166112545,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_soc_4k",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 0.7698,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.256825923,
+          "energy_ry": -16.660018805559638,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_soc_6k",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 0.8952,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.415407382,
+          "energy_ry": -16.67191887371349,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "au_hse_soc_4k",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 1.1883,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.724261195,
+          "energy_ry": -289.6713012531792,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "mos2_1l_hse_soc",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 4.3232,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 3.526117901,
+          "energy_ry": -182.96217040727566,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "co_hse_soc_mag",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 6.5667,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 6.238945973,
+          "energy_ry": -599.1156814668939,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "co_hse_soc_mag_q1",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 1.0236,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.694293194,
+          "energy_ry": -599.2850601615944,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_us_col",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.5956,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.503392623,
+          "energy_ry": -21.236907940248358,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si8_hse_us_4k",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 11.8152,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 9.896395058,
+          "energy_ry": -85.0282387932949,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_nc_10k",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.0408,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.36070485,
+          "energy_ry": -16.673324061612067,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "mos2_1l_hse_col",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.5909,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 1.034865487,
+          "energy_ry": -182.94859958548076,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "fe16_col_pbe",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 9.0838,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 4.323711321,
+          "energy_ry": -4010.2658979662474,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_pw_prereq",
+          "program": "pw",
+          "group": "prereq",
+          "wall_s": 0.9532,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.039507829,
+          "energy_ry": -22.66315051426072,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_ph_gamma",
+          "program": "ph",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.9181,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 3.706796627,
+          "energy_ry": null,
+          "freqs_cm1": [
+            -19.115248690248034,
+            -19.115018299137528,
+            -19.11480957555886,
+            519.3589795893881,
+            519.3589871251964,
+            519.3589957801021
+          ],
+          "eps_inf": 24.832611557523197,
+          "error": ""
+        },
+        {
+          "name": "si_ph_q",
+          "program": "ph",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.9181,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 3.706796627,
+          "energy_ry": null,
+          "freqs_cm1": [
+            106.70966702968742,
+            122.82239544058598,
+            192.65829680970532,
+            484.2849075710135,
+            490.70975752976545,
+            496.4336729715612
+          ],
+          "eps_inf": null,
+          "error": ""
+        }
+      ]
+    },
+    {
+      "total_wall_s": 253.0807,
+      "export_s": {
+        "hcp_co_12_z": 1.9045680165290833,
+        "hcp_co_12_a90": 2.0045631676912308,
+        "yco5_6_z": 2.440168935805559,
+        "yco5_6_a90": 3.5970080783590674,
+        "yfe11ti_2_z": 2.1067550098523498,
+        "yco5_10_z": 4.935515218414366,
+        "yfe11ti_4_z": 6.784245728515089,
+        "fe32_soc_z": 4.322742121294141,
+        "fe64_soc_z": 18.269988839514554,
+        "si_hse_soc_4k": 0.357177066616714,
+        "si_hse_soc_6k": 0.32448792457580566,
+        "au_hse_soc_4k": 0.3851647162809968,
+        "mos2_1l_hse_soc": 0.6793428119271994,
+        "co_hse_soc_mag": 0.25652287248522043,
+        "co_hse_soc_mag_q1": 0.19922899547964334,
+        "si_hse_us_col": 0.9457220304757357,
+        "si8_hse_us_4k": 1.4331285087391734,
+        "si_hse_nc_10k": 0.5194246359169483,
+        "mos2_1l_hse_col": 0.4260389870032668,
+        "fe16_col_pbe": 3.6732270000502467,
+        "si_pw_prereq": 0.8989248126745224
+      },
+      "buckets": [
+        {
+          "kind": "scf",
+          "names": [
+            "hcp_co_12_z",
+            "hcp_co_12_a90"
+          ],
+          "wall_s": 4.659471910446882,
+          "batch_width": 2
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "yco5_6_z",
+            "yco5_6_a90",
+            "yco5_10_z"
+          ],
+          "wall_s": 20.451153498142958,
+          "batch_width": 3
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "yfe11ti_2_z",
+            "yfe11ti_4_z"
+          ],
+          "wall_s": 32.88893039058894,
+          "batch_width": 2
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "fe32_soc_z"
+          ],
+          "wall_s": 16.929296515882015,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "fe64_soc_z"
+          ],
+          "wall_s": 85.80079228244722,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_soc_4k"
+          ],
+          "wall_s": 0.32463879231363535,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_soc_6k"
+          ],
+          "wall_s": 0.5115719512104988,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "au_hse_soc_4k"
+          ],
+          "wall_s": 0.8185261683538556,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "mos2_1l_hse_soc"
+          ],
+          "wall_s": 3.667318313382566,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "co_hse_soc_mag"
+          ],
+          "wall_s": 6.2952173464000225,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "co_hse_soc_mag_q1"
+          ],
+          "wall_s": 0.7037932509556413,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_us_col"
+          ],
+          "wall_s": 0.6475331466645002,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si8_hse_us_4k"
+          ],
+          "wall_s": 10.297298613004386,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_nc_10k"
+          ],
+          "wall_s": 0.5027741705998778,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "mos2_1l_hse_col"
+          ],
+          "wall_s": 1.1501040402799845,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "fe16_col_pbe"
+          ],
+          "wall_s": 6.295696501620114,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_pw_prereq"
+          ],
+          "wall_s": 0.17633750289678574,
+          "batch_width": 1
+        },
+        {
+          "kind": "dfpt",
+          "names": [
+            "si_ph_gamma",
+            "si_ph_q"
+          ],
+          "wall_s": 3.6591243017464876,
+          "batch_width": 12
+        }
+      ],
+      "jobs": [
+        {
+          "name": "hcp_co_12_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 4.2707,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 2.823725541,
+          "energy_ry": -612.0657112207846,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "hcp_co_12_a90",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 4.3707,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 2.733269162,
+          "energy_ry": -612.065712065606,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yco5_6_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 9.2936,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 13.789768166,
+          "energy_ry": -1611.8080151184822,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yco5_6_a90",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 10.4505,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 13.884326628,
+          "energy_ry": -1611.8079177608702,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yfe11ti_2_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 18.5876,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 25.786550814,
+          "energy_ry": -2957.4635838361887,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yco5_10_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 11.789,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 13.220387796,
+          "energy_ry": -1611.8065550551153,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yfe11ti_4_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 23.2651,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 25.41415299,
+          "energy_ry": -2957.448729441492,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "fe32_soc_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 21.2884,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 14.202430719,
+          "energy_ry": -8020.488038737721,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "fe64_soc_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 104.1072,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 76.840277984,
+          "energy_ry": -16039.77016613572,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_soc_4k",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 0.7182,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.253751762,
+          "energy_ry": -16.66001880555969,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_soc_6k",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 0.8725,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.419002241,
+          "energy_ry": -16.67191887371351,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "au_hse_soc_4k",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 1.2401,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.733512785,
+          "energy_ry": -289.67130125317965,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "mos2_1l_hse_soc",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 4.3831,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 3.504550523,
+          "energy_ry": -182.96217040722013,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "co_hse_soc_mag",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 6.5881,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 6.254147316,
+          "energy_ry": -599.1156814668109,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "co_hse_soc_mag_q1",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 0.9394,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.676316076,
+          "energy_ry": -599.285060161594,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_us_col",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.6297,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.505943964,
+          "energy_ry": -21.236907940247946,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si8_hse_us_4k",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 11.7668,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 9.886704596,
+          "energy_ry": -85.0282387933031,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_nc_10k",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.0586,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.362069918,
+          "energy_ry": -16.673324061612004,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "mos2_1l_hse_col",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.6125,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 1.034214392,
+          "energy_ry": -182.94859958548798,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "fe16_col_pbe",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 10.0053,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 4.31187547,
+          "energy_ry": -4010.265897966148,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_pw_prereq",
+          "program": "pw",
+          "group": "prereq",
+          "wall_s": 1.1117,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.039970589,
+          "energy_ry": -22.66315051426022,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_ph_gamma",
+          "program": "ph",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.866,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 3.587206876,
+          "energy_ry": null,
+          "freqs_cm1": [
+            -19.115249093909647,
+            -19.115011413583954,
+            -19.114812033043197,
+            519.3589796234367,
+            519.3589871187605,
+            519.3589957872856
+          ],
+          "eps_inf": 24.832611558683265,
+          "error": ""
+        },
+        {
+          "name": "si_ph_q",
+          "program": "ph",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.866,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 3.587206876,
+          "energy_ry": null,
+          "freqs_cm1": [
+            106.70966720329233,
+            122.82239557527298,
+            192.6582969823993,
+            484.28490762862504,
+            490.70975757481693,
+            496.4336730090361
+          ],
+          "eps_inf": null,
+          "error": ""
+        }
+      ]
+    },
+    {
+      "total_wall_s": 246.6542,
+      "export_s": {
+        "hcp_co_12_z": 1.8512760419398546,
+        "hcp_co_12_a90": 1.919820006005466,
+        "yco5_6_z": 2.3280037492513657,
+        "yco5_6_a90": 3.4722581719979644,
+        "yfe11ti_2_z": 2.153626199811697,
+        "yco5_10_z": 4.548803769052029,
+        "yfe11ti_4_z": 6.087023516185582,
+        "fe32_soc_z": 4.032199344597757,
+        "fe64_soc_z": 18.72619831096381,
+        "si_hse_soc_4k": 0.3836302999407053,
+        "si_hse_soc_6k": 0.3409718153998256,
+        "au_hse_soc_4k": 0.35886056162416935,
+        "mos2_1l_hse_soc": 0.6732899807393551,
+        "co_hse_soc_mag": 0.261889461427927,
+        "co_hse_soc_mag_q1": 0.21741756610572338,
+        "si_hse_us_col": 0.9131841212511063,
+        "si8_hse_us_4k": 1.352477453649044,
+        "si_hse_nc_10k": 0.46073706168681383,
+        "mos2_1l_hse_col": 0.45890679955482483,
+        "fe16_col_pbe": 3.238368321210146,
+        "si_pw_prereq": 0.7276062527671456
+      },
+      "buckets": [
+        {
+          "kind": "scf",
+          "names": [
+            "hcp_co_12_z",
+            "hcp_co_12_a90"
+          ],
+          "wall_s": 4.745082665234804,
+          "batch_width": 2
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "yco5_6_z",
+            "yco5_6_a90",
+            "yco5_10_z"
+          ],
+          "wall_s": 20.253363030031323,
+          "batch_width": 3
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "yfe11ti_2_z",
+            "yfe11ti_4_z"
+          ],
+          "wall_s": 32.05930783133954,
+          "batch_width": 2
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "fe32_soc_z"
+          ],
+          "wall_s": 18.225604332983494,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "fe64_soc_z"
+          ],
+          "wall_s": 81.8222297327593,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_soc_4k"
+          ],
+          "wall_s": 0.3194599524140358,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_soc_6k"
+          ],
+          "wall_s": 0.4828346623107791,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "au_hse_soc_4k"
+          ],
+          "wall_s": 0.759162493981421,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "mos2_1l_hse_soc"
+          ],
+          "wall_s": 3.6038481881842017,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "co_hse_soc_mag"
+          ],
+          "wall_s": 6.299287508241832,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "co_hse_soc_mag_q1"
+          ],
+          "wall_s": 0.7189305545762181,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_us_col"
+          ],
+          "wall_s": 0.7186488918960094,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si8_hse_us_4k"
+          ],
+          "wall_s": 10.385756133124232,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_hse_nc_10k"
+          ],
+          "wall_s": 0.5000767055898905,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "mos2_1l_hse_col"
+          ],
+          "wall_s": 1.1362666822969913,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "fe16_col_pbe"
+          ],
+          "wall_s": 5.4555731900036335,
+          "batch_width": 1
+        },
+        {
+          "kind": "scf",
+          "names": [
+            "si_pw_prereq"
+          ],
+          "wall_s": 0.15134146995842457,
+          "batch_width": 1
+        },
+        {
+          "kind": "dfpt",
+          "names": [
+            "si_ph_gamma",
+            "si_ph_q"
+          ],
+          "wall_s": 3.651962743140757,
+          "batch_width": 12
+        }
+      ],
+      "jobs": [
+        {
+          "name": "hcp_co_12_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 4.2612,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 2.759624131,
+          "energy_ry": -612.0657112207884,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "hcp_co_12_a90",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 4.3297,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 2.670022071,
+          "energy_ry": -612.0657120655816,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yco5_6_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 9.1165,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 13.73656767,
+          "energy_ry": -1611.8080151184279,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yco5_6_a90",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 10.2607,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 13.835619456,
+          "energy_ry": -1611.8079177608467,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yfe11ti_2_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 18.2206,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 25.846419668,
+          "energy_ry": -2957.463583836101,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yco5_10_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 11.3373,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 13.118706104,
+          "energy_ry": -1611.8065550551914,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "yfe11ti_4_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 22.154,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 25.399733407,
+          "energy_ry": -2957.448729441614,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "fe32_soc_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 22.2951,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 14.589618929,
+          "energy_ry": -8020.48803873401,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "fe64_soc_z",
+          "program": "pw",
+          "group": "soc_scf",
+          "wall_s": 100.5858,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 73.202660628,
+          "energy_ry": -16039.770166124414,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_soc_4k",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 0.7404,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.252046829,
+          "energy_ry": -16.66001880555965,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_soc_6k",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 0.8612,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.416878317,
+          "energy_ry": -16.671918873713576,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "au_hse_soc_4k",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 1.1554,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.721134848,
+          "energy_ry": -289.6713012531806,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "mos2_1l_hse_soc",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 4.3145,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 3.502765458,
+          "energy_ry": -182.96217040727745,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "co_hse_soc_mag",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 6.5985,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 6.265121866,
+          "energy_ry": -599.1156814668079,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "co_hse_soc_mag_q1",
+          "program": "pw",
+          "group": "nc_exx_soc",
+          "wall_s": 0.9737,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.695509594,
+          "energy_ry": -599.2850601615938,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_us_col",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.6692,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.501737851,
+          "energy_ry": -21.236907940248287,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si8_hse_us_4k",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 11.7756,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 9.890345475,
+          "energy_ry": -85.0282387932986,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_hse_nc_10k",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 0.9982,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.359276429,
+          "energy_ry": -16.673324061612114,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "mos2_1l_hse_col",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.6325,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 1.033030495,
+          "energy_ry": -182.9485995854971,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "fe16_col_pbe",
+          "program": "pw",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 8.7313,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 4.231908188,
+          "energy_ry": -4010.265897965996,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_pw_prereq",
+          "program": "pw",
+          "group": "prereq",
+          "wall_s": 0.9163,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 0.038870372,
+          "energy_ry": -22.663150514260835,
+          "freqs_cm1": null,
+          "eps_inf": null,
+          "error": ""
+        },
+        {
+          "name": "si_ph_gamma",
+          "program": "ph",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.8633,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 3.584537306,
+          "energy_ry": null,
+          "freqs_cm1": [
+            -19.115245568989693,
+            -19.115014542447355,
+            -19.114805252281297,
+            519.3589795361324,
+            519.3589871943312,
+            519.358995868167
+          ],
+          "eps_inf": 24.832611557742023,
+          "error": ""
+        },
+        {
+          "name": "si_ph_q",
+          "program": "ph",
+          "group": "col_exx_pbe_ph",
+          "wall_s": 1.8633,
+          "converged": true,
+          "timed_out": false,
+          "qe_wall_s": 3.584537306,
+          "energy_ry": null,
+          "freqs_cm1": [
+            106.70966714047402,
+            122.82239553148345,
+            192.65829699530246,
+            484.2849076205938,
+            490.7097575687844,
+            496.43367299256533
+          ],
+          "eps_inf": null,
+          "error": ""
+        }
+      ]
+    }
+  ],
+  "vyvanse": {
+    "hcp_co_12_z": {
+      "name": "hcp_co_12_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 2.7225,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 1.75,
+      "energy_ry": -612.06571122,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "hcp_co_12_a90": {
+      "name": "hcp_co_12_a90",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 3.8765,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 3.02,
+      "energy_ry": -612.06571207,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yco5_6_z": {
+      "name": "yco5_6_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 5.8309,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 4.95,
+      "energy_ry": -1611.80801512,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yco5_6_a90": {
+      "name": "yco5_6_a90",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 8.8359,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 7.86,
+      "energy_ry": -1611.80791776,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yfe11ti_2_z": {
+      "name": "yfe11ti_2_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 9.888,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 9.04,
+      "energy_ry": -2957.46358384,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yco5_10_z": {
+      "name": "yco5_10_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 11.0926,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 10.22,
+      "energy_ry": -1611.80655505,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yfe11ti_4_z": {
+      "name": "yfe11ti_4_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 22.4696,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 21.55,
+      "energy_ry": -2957.44872943,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "fe32_soc_z": {
+      "name": "fe32_soc_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 14.4486,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 13.54,
+      "energy_ry": -8020.48803871,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "fe64_soc_z": {
+      "name": "fe64_soc_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 66.9499,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 66.02,
+      "energy_ry": -16039.77016614,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_hse_soc_4k": {
+      "name": "si_hse_soc_4k",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 2.0743,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 1.19,
+      "energy_ry": -16.66001881,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_hse_soc_6k": {
+      "name": "si_hse_soc_6k",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 2.6237,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 1.74,
+      "energy_ry": -16.67191887,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "au_hse_soc_4k": {
+      "name": "au_hse_soc_4k",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 2.5743,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 1.7,
+      "energy_ry": -289.67130125,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "mos2_1l_hse_soc": {
+      "name": "mos2_1l_hse_soc",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 7.584,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 6.74,
+      "energy_ry": -182.96217041,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "co_hse_soc_mag": {
+      "name": "co_hse_soc_mag",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 11.7415,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 10.84,
+      "energy_ry": -599.11568146,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "co_hse_soc_mag_q1": {
+      "name": "co_hse_soc_mag_q1",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 2.5253,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 1.68,
+      "energy_ry": -599.28506016,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_hse_us_col": {
+      "name": "si_hse_us_col",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 3.3258,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 2.49,
+      "energy_ry": -21.23690794,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si8_hse_us_4k": {
+      "name": "si8_hse_us_4k",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 15.244,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 14.35,
+      "energy_ry": -85.02823879,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_hse_nc_10k": {
+      "name": "si_hse_nc_10k",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 4.777,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 3.92,
+      "energy_ry": -16.67332406,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "mos2_1l_hse_col": {
+      "name": "mos2_1l_hse_col",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 4.9283,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 4.07,
+      "energy_ry": -182.94859959,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "fe16_col_pbe": {
+      "name": "fe16_col_pbe",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 12.0914,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 11.25,
+      "energy_ry": -4010.26589797,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_pw_prereq": {
+      "name": "si_pw_prereq",
+      "program": "pw",
+      "group": "prereq",
+      "wall_s": 1.9231,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 1.07,
+      "energy_ry": -22.66315051,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_ph_gamma": {
+      "name": "si_ph_gamma",
+      "program": "ph",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 2.1734,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 1.26,
+      "energy_ry": null,
+      "freqs_cm1": [
+        -19.472753,
+        -19.472753,
+        -19.472753,
+        519.310605,
+        519.310605,
+        519.310605
+      ],
+      "eps_inf": 24.832658934,
+      "error": ""
+    },
+    "si_ph_q": {
+      "name": "si_ph_q",
+      "program": "ph",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 3.4752,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 2.6,
+      "energy_ry": null,
+      "freqs_cm1": [
+        106.701233,
+        122.811318,
+        192.61856,
+        484.284348,
+        490.709195,
+        496.429389
+      ],
+      "eps_inf": null,
+      "error": ""
+    }
+  },
+  "upstream": {
+    "hcp_co_12_z": {
+      "name": "hcp_co_12_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 36.6929,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 35.74,
+      "energy_ry": -612.06571122,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "hcp_co_12_a90": {
+      "name": "hcp_co_12_a90",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 81.0283,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 80.15,
+      "energy_ry": -612.06571207,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yco5_6_z": {
+      "name": "yco5_6_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 55.5724,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 54.65,
+      "energy_ry": -1611.80801512,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yco5_6_a90": {
+      "name": "yco5_6_a90",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 109.0879,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 108.17,
+      "energy_ry": -1611.80791776,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yfe11ti_2_z": {
+      "name": "yfe11ti_2_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 69.8517,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 68.88,
+      "energy_ry": -2957.46358381,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yco5_10_z": {
+      "name": "yco5_10_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 133.6282,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 132.72,
+      "energy_ry": -1611.80655505,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "yfe11ti_4_z": {
+      "name": "yfe11ti_4_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 354.6006,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 353.67,
+      "energy_ry": -2957.44872943,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "fe32_soc_z": {
+      "name": "fe32_soc_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 105.0582,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 104.2,
+      "energy_ry": -8020.48803876,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "fe64_soc_z": {
+      "name": "fe64_soc_z",
+      "program": "pw",
+      "group": "soc_scf",
+      "wall_s": 557.3023,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 556.37,
+      "energy_ry": -16039.77016612,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_hse_soc_4k": {
+      "name": "si_hse_soc_4k",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 57.1192,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 56.21,
+      "energy_ry": -16.66001881,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_hse_soc_6k": {
+      "name": "si_hse_soc_6k",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 312.1508,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 311.26,
+      "energy_ry": -16.67191887,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "au_hse_soc_4k": {
+      "name": "au_hse_soc_4k",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 273.5673,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 272.67,
+      "energy_ry": -289.67130125,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "co_hse_soc_mag_q1": {
+      "name": "co_hse_soc_mag_q1",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 13.2945,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 12.41,
+      "energy_ry": -599.28506016,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_hse_us_col": {
+      "name": "si_hse_us_col",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 112.6114,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 111.71000000000001,
+      "energy_ry": -21.23690794,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_hse_nc_10k": {
+      "name": "si_hse_nc_10k",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 39.7445,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 38.81,
+      "energy_ry": -16.67335951,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "mos2_1l_hse_col": {
+      "name": "mos2_1l_hse_col",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 19.9047,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 19.04,
+      "energy_ry": -182.96261361,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "fe16_col_pbe": {
+      "name": "fe16_col_pbe",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 32.5761,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 31.68,
+      "energy_ry": -4010.20121445,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_pw_prereq": {
+      "name": "si_pw_prereq",
+      "program": "pw",
+      "group": "prereq",
+      "wall_s": 2.1228,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 1.19,
+      "energy_ry": -22.66315051,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si_ph_gamma": {
+      "name": "si_ph_gamma",
+      "program": "ph",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 12.539,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 11.63,
+      "energy_ry": null,
+      "freqs_cm1": [
+        -20.172204,
+        -20.172204,
+        -20.172204,
+        519.29869,
+        519.29869,
+        519.29869
+      ],
+      "eps_inf": 24.832660685,
+      "error": ""
+    },
+    "si_ph_q": {
+      "name": "si_ph_q",
+      "program": "ph",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 59.5729,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 58.7,
+      "energy_ry": null,
+      "freqs_cm1": [
+        106.703289,
+        122.817271,
+        192.656825,
+        484.287438,
+        490.705263,
+        496.432307
+      ],
+      "eps_inf": null,
+      "error": ""
+    },
+    "mos2_1l_hse_soc": {
+      "name": "mos2_1l_hse_soc",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 730.6505,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 729.74,
+      "energy_ry": -182.9621704,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "co_hse_soc_mag": {
+      "name": "co_hse_soc_mag",
+      "program": "pw",
+      "group": "nc_exx_soc",
+      "wall_s": 1371.4967,
+      "converged": true,
+      "timed_out": false,
+      "qe_wall_s": 1370.64,
+      "energy_ry": -599.11568146,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    },
+    "si8_hse_us_4k": {
+      "name": "si8_hse_us_4k",
+      "program": "pw",
+      "group": "col_exx_pbe_ph",
+      "wall_s": 3600.2523,
+      "converged": false,
+      "timed_out": true,
+      "qe_wall_s": null,
+      "energy_ry": -85.02699591,
+      "freqs_cm1": null,
+      "eps_inf": null,
+      "error": ""
+    }
+  },
+  "summary": {
+    "n_systems": 22,
+    "n_upstream_timed_out": 1,
+    "geomean_speedup_vs_upstream": 24.48,
+    "geomean_speedup_vs_vyvanse": 1.36,
+    "sum_upstream_wall_s": 8138.3,
+    "sum_vyvanse_wall_s": 221.25,
+    "sum_batched_wall_s": 251.97,
+    "batched_call_total_wall_s": 253.0807,
+    "batched_call_total_wall_s_all_runs": [
+      246.6542,
+      253.0807,
+      255.8801
+    ],
+    "median_batched_bucket_width": 1.0
+  },
+  "per_system": [
+    {
+      "name": "hcp_co_12_z",
+      "upstream_wall_s": 36.6929,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 2.7225,
+      "batched_wall_s": 4.2707,
+      "batched_converged": true,
+      "speedup_vs_upstream": 8.59,
+      "speedup_vs_vyvanse": 0.64,
+      "abs_dE_ry_vs_upstream": 7.845528671168722e-10,
+      "abs_dE_ry_vs_vyvanse": 7.845528671168722e-10
+    },
+    {
+      "name": "hcp_co_12_a90",
+      "upstream_wall_s": 81.0283,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 3.8765,
+      "batched_wall_s": 4.3707,
+      "batched_converged": true,
+      "speedup_vs_upstream": 18.54,
+      "speedup_vs_vyvanse": 0.89,
+      "abs_dE_ry_vs_upstream": 4.3939962779404595e-09,
+      "abs_dE_ry_vs_vyvanse": 4.3939962779404595e-09
+    },
+    {
+      "name": "yco5_6_z",
+      "upstream_wall_s": 55.5724,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 5.8309,
+      "batched_wall_s": 9.2936,
+      "batched_converged": true,
+      "speedup_vs_upstream": 5.98,
+      "speedup_vs_vyvanse": 0.63,
+      "abs_dE_ry_vs_upstream": 1.517719283583574e-09,
+      "abs_dE_ry_vs_vyvanse": 1.517719283583574e-09
+    },
+    {
+      "name": "yco5_6_a90",
+      "upstream_wall_s": 109.0879,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 8.8359,
+      "batched_wall_s": 10.4505,
+      "batched_converged": true,
+      "speedup_vs_upstream": 10.44,
+      "speedup_vs_vyvanse": 0.85,
+      "abs_dE_ry_vs_upstream": 8.701590559212491e-10,
+      "abs_dE_ry_vs_vyvanse": 8.701590559212491e-10
+    },
+    {
+      "name": "yfe11ti_2_z",
+      "upstream_wall_s": 69.8517,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 9.888,
+      "batched_wall_s": 18.5876,
+      "batched_converged": true,
+      "speedup_vs_upstream": 3.76,
+      "speedup_vs_vyvanse": 0.53,
+      "abs_dE_ry_vs_upstream": 2.618889993755147e-08,
+      "abs_dE_ry_vs_vyvanse": 3.811237547779456e-09
+    },
+    {
+      "name": "yco5_10_z",
+      "upstream_wall_s": 133.6282,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 11.0926,
+      "batched_wall_s": 11.789,
+      "batched_converged": true,
+      "speedup_vs_upstream": 11.33,
+      "speedup_vs_vyvanse": 0.94,
+      "abs_dE_ry_vs_upstream": 5.115225576446392e-09,
+      "abs_dE_ry_vs_vyvanse": 5.115225576446392e-09
+    },
+    {
+      "name": "yfe11ti_4_z",
+      "upstream_wall_s": 354.6006,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 22.4696,
+      "batched_wall_s": 23.2651,
+      "batched_converged": true,
+      "speedup_vs_upstream": 15.24,
+      "speedup_vs_vyvanse": 0.97,
+      "abs_dE_ry_vs_upstream": 1.1491920304251835e-08,
+      "abs_dE_ry_vs_vyvanse": 1.1491920304251835e-08
+    },
+    {
+      "name": "fe32_soc_z",
+      "upstream_wall_s": 105.0582,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 14.4486,
+      "batched_wall_s": 21.2884,
+      "batched_converged": true,
+      "speedup_vs_upstream": 4.93,
+      "speedup_vs_vyvanse": 0.68,
+      "abs_dE_ry_vs_upstream": 2.227898221462965e-08,
+      "abs_dE_ry_vs_vyvanse": 2.772048901533708e-08
+    },
+    {
+      "name": "fe64_soc_z",
+      "upstream_wall_s": 557.3023,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 66.9499,
+      "batched_wall_s": 104.1072,
+      "batched_converged": true,
+      "speedup_vs_upstream": 5.35,
+      "speedup_vs_vyvanse": 0.64,
+      "abs_dE_ry_vs_upstream": 1.5719706425443292e-08,
+      "abs_dE_ry_vs_vyvanse": 4.2800820665434e-09
+    },
+    {
+      "name": "si_hse_soc_4k",
+      "upstream_wall_s": 57.1192,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 2.0743,
+      "batched_wall_s": 0.7182,
+      "batched_converged": true,
+      "speedup_vs_upstream": 79.53,
+      "speedup_vs_vyvanse": 2.89,
+      "abs_dE_ry_vs_upstream": 4.440309453457303e-09,
+      "abs_dE_ry_vs_vyvanse": 4.440309453457303e-09
+    },
+    {
+      "name": "si_hse_soc_6k",
+      "upstream_wall_s": 312.1508,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 2.6237,
+      "batched_wall_s": 0.8725,
+      "batched_converged": true,
+      "speedup_vs_upstream": 357.77,
+      "speedup_vs_vyvanse": 3.01,
+      "abs_dE_ry_vs_upstream": 3.7135094999030116e-09,
+      "abs_dE_ry_vs_vyvanse": 3.7135094999030116e-09
+    },
+    {
+      "name": "au_hse_soc_4k",
+      "upstream_wall_s": 273.5673,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 2.5743,
+      "batched_wall_s": 1.2401,
+      "batched_converged": true,
+      "speedup_vs_upstream": 220.6,
+      "speedup_vs_vyvanse": 2.08,
+      "abs_dE_ry_vs_upstream": 3.179650320817018e-09,
+      "abs_dE_ry_vs_vyvanse": 3.179650320817018e-09
+    },
+    {
+      "name": "mos2_1l_hse_soc",
+      "upstream_wall_s": 730.6505,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 7.584,
+      "batched_wall_s": 4.3831,
+      "batched_converged": true,
+      "speedup_vs_upstream": 166.7,
+      "speedup_vs_vyvanse": 1.73,
+      "abs_dE_ry_vs_upstream": 7.2201373768621124e-09,
+      "abs_dE_ry_vs_vyvanse": 2.779870555968955e-09
+    },
+    {
+      "name": "co_hse_soc_mag",
+      "upstream_wall_s": 1371.4967,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 11.7415,
+      "batched_wall_s": 6.5881,
+      "batched_converged": true,
+      "speedup_vs_upstream": 208.18,
+      "speedup_vs_vyvanse": 1.78,
+      "abs_dE_ry_vs_upstream": 6.810864761064295e-09,
+      "abs_dE_ry_vs_vyvanse": 6.810864761064295e-09
+    },
+    {
+      "name": "co_hse_soc_mag_q1",
+      "upstream_wall_s": 13.2945,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 2.5253,
+      "batched_wall_s": 0.9394,
+      "batched_converged": true,
+      "speedup_vs_upstream": 14.15,
+      "speedup_vs_vyvanse": 2.69,
+      "abs_dE_ry_vs_upstream": 1.5940031516947784e-09,
+      "abs_dE_ry_vs_vyvanse": 1.5940031516947784e-09
+    },
+    {
+      "name": "si_hse_us_col",
+      "upstream_wall_s": 112.6114,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 3.3258,
+      "batched_wall_s": 1.6297,
+      "batched_converged": true,
+      "speedup_vs_upstream": 69.1,
+      "speedup_vs_vyvanse": 2.04,
+      "abs_dE_ry_vs_upstream": 2.4794744035716576e-10,
+      "abs_dE_ry_vs_vyvanse": 2.4794744035716576e-10
+    },
+    {
+      "name": "si8_hse_us_4k",
+      "upstream_wall_s": 3600.2523,
+      "upstream_timed_out": true,
+      "vyvanse_wall_s": 15.244,
+      "batched_wall_s": 11.7668,
+      "batched_converged": true,
+      "speedup_vs_upstream": 305.97,
+      "speedup_vs_vyvanse": 1.3,
+      "abs_dE_ry_vs_upstream": 0.0012428833031066233,
+      "abs_dE_ry_vs_vyvanse": 3.3031000157279777e-09
+    },
+    {
+      "name": "si_hse_nc_10k",
+      "upstream_wall_s": 39.7445,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 4.777,
+      "batched_wall_s": 1.0586,
+      "batched_converged": true,
+      "speedup_vs_upstream": 37.54,
+      "speedup_vs_vyvanse": 4.51,
+      "abs_dE_ry_vs_upstream": 3.544838799740546e-05,
+      "abs_dE_ry_vs_vyvanse": 1.6120047519052605e-09
+    },
+    {
+      "name": "mos2_1l_hse_col",
+      "upstream_wall_s": 19.9047,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 4.9283,
+      "batched_wall_s": 1.6125,
+      "batched_converged": true,
+      "speedup_vs_upstream": 12.34,
+      "speedup_vs_vyvanse": 3.06,
+      "abs_dE_ry_vs_upstream": 0.01401402451202216,
+      "abs_dE_ry_vs_vyvanse": 4.512003215495497e-09
+    },
+    {
+      "name": "fe16_col_pbe",
+      "upstream_wall_s": 32.5761,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 12.0914,
+      "batched_wall_s": 10.0053,
+      "batched_converged": true,
+      "speedup_vs_upstream": 3.26,
+      "speedup_vs_vyvanse": 1.21,
+      "abs_dE_ry_vs_upstream": 0.06468351614785206,
+      "abs_dE_ry_vs_vyvanse": 3.8521648093592376e-09
+    },
+    {
+      "name": "si_ph_gamma",
+      "upstream_wall_s": 12.539,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 2.1734,
+      "batched_wall_s": 1.866,
+      "batched_converged": true,
+      "speedup_vs_upstream": 6.72,
+      "speedup_vs_vyvanse": 1.16,
+      "max_dfreq_cm1_vs_upstream": 1.0573919669568035,
+      "max_dfreq_cm1_vs_vyvanse": 0.35794096695680366
+    },
+    {
+      "name": "si_ph_q",
+      "upstream_wall_s": 59.5729,
+      "upstream_timed_out": false,
+      "vyvanse_wall_s": 3.4752,
+      "batched_wall_s": 1.866,
+      "batched_converged": true,
+      "speedup_vs_upstream": 31.93,
+      "speedup_vs_vyvanse": 1.86,
+      "max_dfreq_cm1_vs_upstream": 0.0063782032923285215,
+      "max_dfreq_cm1_vs_vyvanse": 0.039736982399290355
+    }
+  ]
+}
