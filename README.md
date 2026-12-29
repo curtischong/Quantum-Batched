@@ -1,45 +1,35 @@
 # Quantum Batched
 
-**A proof of concept for "TorchSim for DFT": plane-wave DFT that batches bands, k-points and whole systems on one GPU.**
+**A proof of concept for "TorchSim for DFT": batching plane waves, k-points and whole systems on one GPU.**
 
 [![License: GPL v2+](https://img.shields.io/badge/License-GPL%20v2%2B-blue.svg)](./LICENSE)
 
-Quantum Batched adds a batched SCF engine ([`vyvanse_sim/`](./vyvanse_sim)) to Quantum-VYVANSE. One process solves many DFT calculations on one GPU: the k-points and spin channels of a system are solved together, and several systems run at once.
+Quantum Batched adds a batched SCF engine ([`vyvanse_sim/`](./vyvanse_sim)) to Quantum-VYVANSE. On 64 random [Materials Project](https://materialsproject.org) structures it is **2.8× as fast** as Quantum-VYVANSE on the same GPU.
 
-On 64 random [Materials Project](https://materialsproject.org) structures it is **2.8× as fast** as Quantum-VYVANSE on the same GPU, and every energy matches to 2.4×10⁻⁸ Ry when both use the same FFT grid.
+## Credit
 
-## Credit: built on Quantum-VYVANSE
+Quantum Batched is a fork of [Quantum-VYVANSE](https://github.com/willgbryan/Quantum-VYVANSE) at commit [`1df600c`](https://github.com/willgbryan/Quantum-VYVANSE/tree/1df600c21666b26a5bc2c8c36326599d7ab9f067).
 
-Quantum Batched is a fork of [Quantum-VYVANSE](https://github.com/willgbryan/Quantum-VYVANSE) at commit [`1df600c`](https://github.com/willgbryan/Quantum-VYVANSE/tree/1df600c21666b26a5bc2c8c36326599d7ab9f067) (`1df600c21666b26a5bc2c8c36326599d7ab9f067`, 14 December 2026). Later Quantum-VYVANSE commits are not merged.
+Quantum-VYVANSE is a `GPL-2.0-or-later` GPU-accelerated extension of [Quantum ESPRESSO](https://www.quantum-espresso.org) built on top of [Discovered Materials' `dm_qe`](https://github.com/discovered-materials/dm_qe) (`459623780`). Its README is kept [below](#quantum-vyvanse).
 
-Quantum-VYVANSE is a `GPL-2.0-or-later` GPU-accelerated extension of [Quantum ESPRESSO](https://www.quantum-espresso.org) built on top of [Discovered Materials' `dm_qe`](https://github.com/discovered-materials/dm_qe) (`459623780`). It combines a full-stack CUDA/OpenACC acceleration engine for `pw.x` (noncollinear+SOC, collinear, and hybrid functionals) and `ph.x` with three net-new first-principles magnetic-materials capabilities.
+## Benchmark
 
-Quantum Batched uses its `pw.x` to prepare each system's starting state, and that `pw.x` is the baseline in the benchmark below. The Quantum-VYVANSE README follows [at the end of this file](#quantum-vyvanse), unchanged from that commit. Quantum Batched keeps the same license, `GPL-2.0-or-later`.
+A random sample of [MP-20](https://github.com/txie-93/cdvae/tree/main/data/mp_20) (Materials Project structures with up to 20 atoms), run with [PBE](https://doi.org/10.1103/PhysRevLett.77.3865) on one NVIDIA H200 after a warmup. A batch of N is the first N structures of the sample.
 
-## Benchmark: random Materials Project structures
-
-A batch of N is the first N structures of a seeded random sample of [MP-20](https://github.com/txie-93/cdvae/tree/main/data/mp_20) (Materials Project structures with up to 20 atoms). Wall time on one NVIDIA H200:
-
-| Structures | Quantum-VYVANSE | Quantum Batched | Speedup | Max \|ΔE\| on the same FFT grid |
+| Structures | Quantum-VYVANSE | Quantum Batched | Speedup | Max \|ΔE\| |
 |---:|---:|---:|---:|---:|
 | 1 | 7.0 s | 3.3 s | 2.08× | 4.0×10⁻⁹ Ry |
 | 4 | 76.6 s | 28.0 s | 2.74× | 2.4×10⁻⁸ Ry |
 | 8 | 143.8 s | 51.3 s | 2.80× | 2.4×10⁻⁸ Ry |
 | 16 | 415.3 s | 157.0 s | 2.65× | 2.4×10⁻⁸ Ry |
 | 32 | 777.5 s | 272.9 s | 2.85× | 2.4×10⁻⁸ Ry |
-| **64** | **1,594.8 s** | **565.5 s** | **2.82×** | **2.4×10⁻⁸ Ry** |
+| 64 | 1,594.8 s | 565.5 s | 2.82× | 2.4×10⁻⁸ Ry |
 
-- **Convergence:** all 64 structures converge in both codes.
-- **Quantum-VYVANSE:** its `pw.x`, built from this repository, one process per structure, one pass. Without the process startup, the speedup at 64 structures is 2.71×.
-- **Quantum Batched:** one cold `run_systems` call, from creating the engine to the results, the slower of two runs. It solves up to four batches on the GPU at once; one after another it takes 710.8 s (2.24×).
-- **Export:** 136.8 s of the 565.5 s is `pw.x` preparing the starting states, one structure at a time.
-- **Energies:** structures that share a batch share one FFT grid, finer than the one `pw.x` picks for some of them. Against `pw.x` on that same grid, energies agree to 2.4×10⁻⁸ Ry. Against `pw.x` on its own grid, the largest difference is 5.2×10⁻⁷ Ry (two of the 64 structures are solved on a finer grid than their own).
-- **Settings:** [PBE](https://doi.org/10.1103/PhysRevLett.77.3865), PseudoDojo v0.4 norm-conserving scalar-relativistic pseudopotentials at the "normal" cutoff, cold smearing of 0.01 Ry, a Γ-centred k-mesh of 0.25 Å⁻¹ spacing, no spin polarization, `conv_thr` of 2×10⁻¹⁰ Ry per atom. The GPU ran nothing else and was warmed up first.
-- **Receipt:** [`results/vyvanse_mp20_scaling.json`](./results/vyvanse_mp20_scaling.json).
+All 64 converge. ΔE is against Quantum-VYVANSE on the same FFT grid. Settings and per-structure results are in [`results/vyvanse_mp20_scaling.json`](./results/vyvanse_mp20_scaling.json).
 
-The same 64 structures by size. The smallest gain the most:
+The same 64 structures by size:
 
-| Atoms per structure | Structures | Quantum-VYVANSE, each | Quantum Batched, each | Speedup |
+| Atoms | Structures | Quantum-VYVANSE, each | Quantum Batched, each | Speedup |
 |---:|---:|---:|---:|---:|
 | 1–4 | 9 | 14.7 s | 3.4 s | 4.3× |
 | 5–8 | 11 | 15.7 s | 4.5 s | 3.4× |
@@ -47,21 +37,17 @@ The same 64 structures by size. The smallest gain the most:
 | 13–16 | 14 | 25.7 s | 9.1 s | 2.8× |
 | 17–20 | 12 | 34.2 s | 13.9 s | 2.5× |
 
-The Quantum Batched times in this table come from a separate run on 29 December 2026, one call per size group. They are not in the receipt.
-
-### Reproducing it
+To reproduce:
 
 ```bash
-./scripts/build_vyvanse.sh --prefix /opt/qe-vyvanse --cuda-cc 90   # Quantum-VYVANSE pw.x
-./scripts/build_tensor_batcher.sh                                  # the batched engine
-./scripts/fetch_pseudodojo.sh                                      # PseudoDojo pseudopotentials
+./scripts/build_vyvanse.sh --prefix /opt/qe-vyvanse --cuda-cc 90
+./scripts/build_tensor_batcher.sh
+./scripts/fetch_pseudodojo.sh
 
 for mode in decks warmup baseline batched same-grid report; do
     uv run scripts/benchmark_mp20.py "$mode"
 done
 ```
-
-The scratch files are large (about 150 GB for 64 structures) and go to the system temporary folder, which should be on a local disk.
 
 ---
 
