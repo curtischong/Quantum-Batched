@@ -22,6 +22,7 @@ from __future__ import annotations
 import concurrent.futures
 import ctypes
 import hashlib
+import itertools
 import math
 import os
 import re
@@ -31,6 +32,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import BinaryIO, Callable, Sequence
@@ -135,6 +137,9 @@ def _load_batched_lib() -> ctypes.CDLL:
 
         lib.vyvanse_batch_destroy.argtypes = [ctypes.c_void_p]
         lib.vyvanse_batch_destroy.restype = None
+
+        lib.vyvanse_batch_set_davidson_budget.argtypes = [ctypes.c_void_p, ctypes.c_longlong]
+        lib.vyvanse_batch_set_davidson_budget.restype = None
 
         lib.vyvanse_batch_last_error.argtypes = []
         lib.vyvanse_batch_last_error.restype = ctypes.c_char_p
@@ -296,28 +301,53 @@ class VYV1Header:
         return (self.nr1, self.nr2, self.nr3, self.nr1s, self.nr2s, self.nr3s)
 
     @property
-    def bucket_key(self) -> tuple[object, ...]:
-        """Compatibility key, FFT box aside, for packing distinct systems onto the same B axis.
+    def mixes_structures(self) -> bool:
+        """Whether this system can share a batch with systems of other atoms and band counts.
+
+        Ultrasoft species tables and the hybrid EXX tables are still shared across B.
+        """
+        return not self.okvan and not self.is_hybrid
+
+    @property
+    def atom_projectors(self) -> tuple[int, ...]:
+        """Projector count of every atom, largest first: the order of the engine's common atom layout."""
+        return tuple(sorted((self.nh[t] for t in self.ityp), reverse=True))
+
+    def bucket_key(self, *, same_structure: bool = False) -> tuple[object, ...]:
+        """Compatibility key, FFT box and band count aside, for packing distinct systems onto the same B axis.
 
         The engine pads the lattice-dependent extents (ngm, npwx, nks) to the bucket maximum and
-        keeps per-slot G tables, so strained cells share a batch. Hybrid EXX still shares its settings
-        (mixing fraction, screening) and q-grid tables across B, so it needs identical lattices and an
-        identical exported EXX section. FFT boxes are matched by `make_buckets`.
+        keeps per-slot G tables, so strained cells share a batch. Norm-conserving runs are also padded
+        to the bucket's bands and atoms, so any structures share a batch; `same_structure` turns that
+        off (forces read per-species tables). Hybrid EXX still shares its settings (mixing fraction,
+        screening) and q-grid tables across B, so it needs identical lattices and an identical exported
+        EXX section. FFT boxes and band counts are matched by `make_buckets`.
         """
         lattice_key = (
             self.ngm, self.nks, self.npwx, self.nsym,
             round(self.alat, 6),
             tuple(round(x, 6) for x in self.at),
         ) if self.is_hybrid else ()
+        structure_key = (
+            (self.nat, self.nsp, self.nbnd, self.nkb, self.nhm, self.ityp, self.nh)
+            if same_structure or not self.mixes_structures else ()
+        )
         return (
-            self.nat, self.nsp,
             self.nspin, self.npol, self.domag, self.noncolin, self.lspinorb, self.colin_mag,
             self.okvan, self.doublegrid, self.is_hybrid,
-            self.nbnd, self.nkb, self.nhm,
             self.xc_ids,
-            self.ityp, self.nh,
-            lattice_key, self.exx_digest,
+            structure_key, lattice_key, self.exx_digest,
         )
+
+    def estimate_davidson_bytes(self) -> int:
+        """GPU bytes of a Davidson workspace that holds every k-point of one slot at once."""
+        kdim = self.npol * self.npwx
+        nvecx = (2 if self.nbnd >= 512 else 3) * self.nbnd
+        arrays, work = (3, 2) if self.okvan else (2, 1)
+        per_k = 16 * (
+            kdim * (arrays * nvecx + work * self.nbnd) + self.npwx * max(1, self.nkb) + 4 * nvecx * nvecx + 2 * nvecx * self.nbnd
+        )
+        return self.nks * per_k
 
     def estimate_per_slot_bytes(self, *, shared_lattice: bool = True) -> int:
         """Estimate persistent GPU VRAM bytes per active slot b in the B tensor.
@@ -351,6 +381,7 @@ def _common_box(boxes: Sequence[tuple[int, ...]]) -> tuple[int, ...]:
 def padded_header(headers: Sequence[VYV1Header]) -> VYV1Header:
     """Header with the common FFT box and padded extents the engine allocates for a bucket."""
     box = _common_box([h.fft_box for h in headers])
+    slots = [max(col) for col in itertools.zip_longest(*(h.atom_projectors for h in headers), fillvalue=0)]
     return replace(
         headers[0],
         nr1=box[0], nr2=box[1], nr3=box[2], nnr=math.prod(box[:3]),
@@ -360,20 +391,32 @@ def padded_header(headers: Sequence[VYV1Header]) -> VYV1Header:
         npwx=max(h.npwx for h in headers),
         nks=max(h.nks for h in headers),
         nsym=max(h.nsym for h in headers),
+        nat=len(slots), nsp=max(h.nsp for h in headers), nkb=sum(slots),
+        nhm=max(h.nhm for h in headers),
+        nbnd=max(h.nbnd for h in headers),
         version=min(h.version for h in headers),
     )
 
 
-def _bucket_key(system: DFTSystem, header: VYV1Header) -> tuple[object, ...]:
+def _bucket_key(system: DFTSystem, header: VYV1Header, same_structure: bool) -> tuple[object, ...]:
     """Header shape key, plus the pseudopotentials for USPP (whose species tables are shared across B)."""
     pseudos = tuple(re.findall(r"\S+\.(?:upf|van|rrkj3)\b", system.input_text, re.IGNORECASE)) if header.okvan else ()
-    return header.bucket_key + (pseudos, str(system.pseudo_dir) if pseudos else "")
+    return header.bucket_key(same_structure=same_structure) + (pseudos, str(system.pseudo_dir) if pseudos else "")
 
 
 # A cell may move to a common FFT box holding up to this many times its own grid points (1.0: never)
 MAX_FFT_GROWTH = 1.5
+# A system may be padded to a bucket holding up to this many times its own bands (1.0: never)
+MAX_BAND_GROWTH = 2.0
+# Buckets solved on one GPU at once, each in its own engine with its own shapes
+MAX_LANES = 4
+# GPU bytes a running bucket needs beyond its state tensors and Davidson workspace (FFT buffers, plans)
+LANE_OVERHEAD_BYTES = 4 * 1024**3
 # FFT boxes with at least this many cells already batch well, so those cells never move to a larger box
 FULL_BOX_CELLS = 16
+# Padding a bucket may add this much work (k-points x bands x smooth grid points) per extra system.
+# Larger systems fill the GPU through their own k-points, so padding them costs time and gains none.
+MAX_PADDED_WORK = 5.0e7
 
 
 @dataclass(frozen=True)
@@ -392,39 +435,81 @@ class SystemBucket:
     entries: tuple[ExportedSystem, ...]
 
 
-def make_buckets(entries: Sequence[ExportedSystem], max_fft_growth: float) -> list[SystemBucket]:
-    """Group compatible systems, moving cells with nearby FFT boxes onto one common box.
+@dataclass(frozen=True)
+class _LaneJob:
+    """A bucket waiting for a lane, with the GPU memory it needs to run at full speed."""
+
+    index: int
+    bucket: SystemBucket
+    width: int
+    gpu_bytes: int
+    davidson_bytes: int
+
+
+class GpuOutOfMemory(RuntimeError):
+    """The engine ran out of GPU memory at batch width 1."""
+
+
+@dataclass
+class _Group:
+    """Systems on one B axis and the largest box and band count they can still be padded to."""
+
+    box: tuple[int, ...]
+    nbnd: int
+    max_points: tuple[float, float]  # dense, smooth
+    max_nbnd: float
+    members: list[ExportedSystem]
+
+
+def make_buckets(
+    entries: Sequence[ExportedSystem],
+    max_fft_growth: float,
+    *,
+    max_band_growth: float = MAX_BAND_GROWTH,
+    max_padded_work: float = MAX_PADDED_WORK,
+    same_structure: bool = False,
+) -> list[SystemBucket]:
+    """Group compatible systems, padding nearby FFT boxes and band counts to a common size.
 
     A cell joins a larger box only while its dense and smooth grids each grow by at most
-    `max_fft_growth` in points, and only if fewer than `FULL_BOX_CELLS` share its own box. Decks
-    that set `nr1` etc. and hybrids always keep their own box.
+    `max_fft_growth` in points, and only if fewer than `FULL_BOX_CELLS` share its own box; it is
+    padded to at most `max_band_growth` times its own bands. A bucket's padding may add at most
+    `max_padded_work` per extra system. Decks that set `nr1` etc. and hybrids always keep their own box. `same_structure` keeps systems of different atoms or band counts apart.
     """
-    by_key: dict[tuple[object, ...], dict[tuple[int, ...], list[ExportedSystem]]] = {}
+    def padded_work(members: Sequence[ExportedSystem], box: tuple[int, ...], nbnd: int) -> float:
+        return sum(m.header.nks * (nbnd * math.prod(box[3:]) - m.header.nbnd * m.header.nnr_s) for m in members)
+
+    by_key: dict[tuple[object, ...], list[ExportedSystem]] = {}
     for e in entries:
         fixed = bool(e.header.is_hybrid or re.search(r"\bnr[123]s?\s*=", e.system.input_text, re.IGNORECASE))
-        key = _bucket_key(e.system, e.header) + ((e.header.fft_box,) if fixed else ())
-        by_key.setdefault(key, {}).setdefault(e.header.fft_box, []).append(e)
+        key = _bucket_key(e.system, e.header, same_structure) + ((e.header.fft_box,) if fixed else ())
+        by_key.setdefault(key, []).append(e)
 
     buckets: list[SystemBucket] = []
-    for by_box in by_key.values():
-
-        def fits(boxes: Sequence[tuple[int, ...]]) -> bool:
-            target = _common_box(boxes)
-            return all(
-                math.prod(target[g]) <= (max_fft_growth if len(by_box[box]) < FULL_BOX_CELLS else 1.0) * math.prod(box[g])
-                for box in boxes for g in (slice(0, 3), slice(3, 6))
-            )
-
-        groups: list[list[tuple[int, ...]]] = []
-        for box in sorted(by_box, key=lambda b: (math.prod(b), b), reverse=True):
-            group = next((g for g in groups if fits([*g, box])), None)
-            if group is None:
-                groups.append([box])
+    for members in by_key.values():
+        box_count = Counter(e.header.fft_box for e in members)
+        groups: list[_Group] = []
+        for e in sorted(members, key=lambda e: (math.prod(e.header.fft_box), e.header.fft_box, e.header.nbnd), reverse=True):
+            box, nbnd = e.header.fft_box, e.header.nbnd
+            growth = max_fft_growth if box_count[box] < FULL_BOX_CELLS else 1.0
+            limit = (growth * math.prod(box[:3]), growth * math.prod(box[3:]))
+            for g in groups:
+                target = _common_box([g.box, box])
+                points = (math.prod(target[:3]), math.prod(target[3:]))
+                bands = max(g.nbnd, nbnd)
+                if (
+                    all(p <= min(a, b) for p, a, b in zip(points, g.max_points, limit))
+                    and bands <= min(g.max_nbnd, max_band_growth * nbnd)
+                    and padded_work([*g.members, e], target, bands) <= max_padded_work * len(g.members)
+                ):
+                    g.box, g.nbnd = target, bands
+                    g.max_points = (min(g.max_points[0], limit[0]), min(g.max_points[1], limit[1]))
+                    g.max_nbnd = min(g.max_nbnd, max_band_growth * nbnd)
+                    g.members.append(e)
+                    break
             else:
-                group.append(box)
-        for group in groups:
-            members = tuple(e for box in group for e in by_box[box])
-            buckets.append(SystemBucket(padded_header([e.header for e in members]), members))
+                groups.append(_Group(box, nbnd, limit, max_band_growth * nbnd, [e]))
+        buckets.extend(SystemBucket(padded_header([e.header for e in g.members]), tuple(g.members)) for g in groups)
     return buckets
 
 
@@ -906,10 +991,12 @@ class TensorBatchedDFT:
         cache_dir: Path | None = None,
         max_vram_fraction: float = 0.72,
         telemetry_interval_s: float = 0.1,
+        max_lanes: int = MAX_LANES,
     ) -> None:
         self.gpu_id = gpu_id
         self.qe_bin_dir = Path(qe_bin_dir)
         self.max_vram_fraction = max_vram_fraction
+        self.max_lanes = max_lanes
         self.telemetry_interval_s = telemetry_interval_s
         self._lib = _load_batched_lib()
         self._handle: int | None = self._lib.vyvanse_batch_create(int(gpu_id))
@@ -918,6 +1005,8 @@ class TensorBatchedDFT:
         self._exporter: QEStateExporter | None = None
         self._cache_dir = cache_dir
         self._lock = threading.Lock()
+        self._davidson_budget = 0
+        self._lanes: list[TensorBatchedDFT] = []
         gpus = discover_gpus()
         dev = next((g for g in gpus if g.index == gpu_id), None)
         self._total_vram_mb = dev.total_vram_mb if dev is not None else 143771
@@ -932,17 +1021,23 @@ class TensorBatchedDFT:
             with self._lock:
                 if self._handle is None:
                     raise RuntimeError("TensorBatchedDFT engine has been closed.")
+                self._lib.vyvanse_batch_set_davidson_budget(self._handle, self._davidson_budget)
                 rc = run(self._handle, b_width)
                 error = self._lib.vyvanse_batch_last_error().decode() if rc != 0 else ""
                 out_of_memory = "out of memory" in error or "bad_alloc" in error
                 if out_of_memory:
-                    self._lib.vyvanse_batch_destroy(self._handle)
-                    self._handle = self._lib.vyvanse_batch_create(self.gpu_id)
+                    self._rebuild_engine()
             if rc == 0:
                 return b_width
             if not out_of_memory or b_width == 1:
-                raise RuntimeError(f"{name} failed on GPU {self.gpu_id}: {error or f'rc={rc}, see stderr'}")
+                failure = GpuOutOfMemory if out_of_memory else RuntimeError
+                raise failure(f"{name} failed on GPU {self.gpu_id}: {error or f'rc={rc}, see stderr'}")
             b_width //= 2
+
+    def _rebuild_engine(self) -> None:
+        """Replace the engine, which frees every GPU buffer and plan it holds."""
+        self._lib.vyvanse_batch_destroy(self._handle)
+        self._handle = self._lib.vyvanse_batch_create(self.gpu_id)
 
     def _get_exporter(self) -> QEStateExporter:
         if self._exporter is None:
@@ -954,6 +1049,9 @@ class TensorBatchedDFT:
         return self._exporter
 
     def close(self) -> None:
+        for lane in self._lanes:
+            lane.close()
+        self._lanes = []
         with self._lock:
             if self._handle is not None:
                 self._lib.vyvanse_batch_destroy(self._handle)
@@ -978,7 +1076,9 @@ class TensorBatchedDFT:
         max_scf_iter: int = 100,
         shared_template_mode: bool = False,
         forces: bool = False,
+        engine: TensorBatchedDFT | None = None,
     ) -> tuple[list[DFTResult], int]:
+        """Solve one bucket, on `engine` when another engine of this GPU should run it."""
         n = len(vyv_paths)
         frc = _forces_buffer(header, n) if forces else None
         b_width = batch_width or choose_batch_width(
@@ -997,7 +1097,7 @@ class TensorBatchedDFT:
         wall = (ctypes.c_double * n)()
 
         fft_box = (ctypes.c_int * 6)(*header.fft_box)
-        b_width = self._call_engine(
+        b_width = (engine or self)._call_engine(
             "vyvanse_batch_run_files",
             lambda handle, b: self._lib.vyvanse_batch_run_files(
                 handle, n, c_paths, b, max_scf_iter, 1 if shared_template_mode else 0, fft_box,
@@ -1022,6 +1122,83 @@ class TensorBatchedDFT:
             forces=frc,
         )
         return results, b_width
+
+    def _solve_buckets(
+        self,
+        buckets: Sequence[SystemBucket],
+        *,
+        batch_width: int | None,
+        max_scf_iter: int,
+        shared_template_mode: bool,
+        forces: bool,
+    ) -> list[tuple[list[DFTResult], int]]:
+        """Solve every bucket, several at once when the GPU has the memory for them.
+
+        Each bucket keeps its own shapes, so nothing is padded. A structure's k-points already fill
+        the GPU while it applies the Hamiltonian; running buckets side by side fills the time one of
+        them spends loading its state or solving small eigenproblems. Largest buckets start first,
+        a bucket waits until its memory fits, and one that still runs out of memory is solved alone.
+        """
+        def solve(job: _LaneJob, engine: TensorBatchedDFT | None = None) -> tuple[list[DFTResult], int]:
+            return self._run_vyv_files_raw(
+                [e.vyv_path for e in job.bucket.entries], job.bucket.header, [e.system.name for e in job.bucket.entries],
+                batch_width=job.width, max_scf_iter=max_scf_iter, shared_template_mode=shared_template_mode,
+                forces=forces, engine=engine,
+            )
+
+        jobs: list[_LaneJob] = []
+        for i, bucket in enumerate(buckets):
+            n = len(bucket.entries)
+            width = max(1, min(n, batch_width or choose_batch_width(
+                bucket.header, n, gpu_total_vram_mb=self._total_vram_mb, max_vram_fraction=self.max_vram_fraction,
+                shared_lattice=shared_template_mode,
+            )))
+            davidson = width * bucket.header.estimate_davidson_bytes()
+            state = width * bucket.header.estimate_per_slot_bytes(shared_lattice=False) + LANE_OVERHEAD_BYTES
+            jobs.append(_LaneJob(i, bucket, width, state + davidson, davidson))
+        n_lanes = min(self.max_lanes, len(jobs))
+        if n_lanes < 2:
+            return [solve(job) for job in jobs]
+
+        usable = int(self._total_vram_mb * 1024**2 * self.max_vram_fraction)
+        while len(self._lanes) < n_lanes:
+            self._lanes.append(TensorBatchedDFT(
+                self.gpu_id, qe_bin_dir=self.qe_bin_dir, cache_dir=self._cache_dir, max_vram_fraction=self.max_vram_fraction,
+            ))
+        self._rebuild_engine()  # this engine waits meanwhile, holding no GPU memory
+        pending = sorted(jobs, key=lambda j: -j.gpu_bytes)
+        solved: dict[int, tuple[list[DFTResult], int]] = {}
+        alone: list[_LaneJob] = []
+        in_use = 0
+        turn = threading.Condition()
+
+        def work(lane: TensorBatchedDFT) -> None:
+            nonlocal in_use
+            while True:
+                with turn:
+                    while pending and not (job := next((j for j in pending if in_use == 0 or in_use + j.gpu_bytes <= usable), None)):
+                        turn.wait()
+                    if not pending:
+                        return
+                    pending.remove(job)
+                    in_use += job.gpu_bytes
+                lane._davidson_budget = job.davidson_bytes if job.gpu_bytes <= usable else 0
+                try:
+                    solved[job.index] = solve(job, lane)
+                except GpuOutOfMemory:
+                    alone.append(job)
+                finally:
+                    lane._rebuild_engine()
+                    with turn:
+                        in_use -= job.gpu_bytes
+                        turn.notify_all()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=n_lanes) as pool:
+            for running in [pool.submit(work, lane) for lane in self._lanes[:n_lanes]]:
+                running.result()
+        for job in alone:
+            solved[job.index] = solve(job)
+        return [solved[job.index] for job in jobs]
 
     def _run_perturbed_raw(
         self,
@@ -1346,16 +1523,12 @@ class TensorBatchedDFT:
         max_b_used = 1
         try:
             t_solve0 = time.perf_counter()
-            for bucket in make_buckets(exported, max_fft_growth):
-                res_list, b_used = self._run_vyv_files_raw(
-                    [e.vyv_path for e in bucket.entries],
-                    bucket.header,
-                    [e.system.name for e in bucket.entries],
-                    batch_width=batch_width,
-                    max_scf_iter=max_scf_iter,
-                    shared_template_mode=shared_template_mode,
-                    forces=forces,
-                )
+            buckets = make_buckets(exported, max_fft_growth, same_structure=forces)
+            solved = self._solve_buckets(
+                buckets, batch_width=batch_width, max_scf_iter=max_scf_iter,
+                shared_template_mode=shared_template_mode, forces=forces,
+            )
+            for bucket, (res_list, b_used) in zip(buckets, solved):
                 max_b_used = max(max_b_used, b_used)
                 for e, res in zip(bucket.entries, res_list):
                     out_results[e.index] = res
@@ -1722,7 +1895,7 @@ class MultiGPUTensorPool:
         try:
             t_solve0 = time.perf_counter()
             n_gpus = len(self.engines)
-            shards = shard_buckets(make_buckets(exported, max_fft_growth), n_gpus)
+            shards = shard_buckets(make_buckets(exported, max_fft_growth, same_structure=forces), n_gpus)
             pending = iter(shards)  # shared by all GPU threads: each shard goes to the next free GPU
 
             def _run_gpu_queue(g_idx: int) -> tuple[list[tuple[int, DFTResult]], int]:

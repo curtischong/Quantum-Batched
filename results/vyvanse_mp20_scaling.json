@@ -1,0 +1,8555 @@
+{
+  "rules": {
+    "sample": "random.Random(20).sample over the MP-20 structures the pseudopotential table covers",
+    "pseudopotentials": "pseudodojo_nc_sr_pbe_standard_04",
+    "k_spacing_per_angstrom": 0.25,
+    "smearing": "cold",
+    "degauss_ry": 0.01,
+    "conv_thr_per_atom_ry": 2e-10,
+    "max_fft_growth": 1.5,
+    "max_band_growth": 2.0,
+    "max_padded_work": 50000000.0,
+    "max_lanes": 4
+  },
+  "baseline": [
+    {
+      "00_mp-2033_Ni3N": {
+        "name": "00_mp-2033_Ni3N",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 6.9773,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 5.82,
+        "energy_ry": -2054.95136789,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "01_mp-1189305_Sr3AlAs22": {
+        "name": "01_mp-1189305_Sr3AlAs22",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 33.429,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 32.48,
+        "energy_ry": -2127.70072424,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "02_mp-761087_NaTiO2": {
+        "name": "02_mp-761087_NaTiO2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 17.8582,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 16.86,
+        "energy_ry": -1106.71348636,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "03_mp-13037_TmGe2": {
+        "name": "03_mp-13037_TmGe2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 18.3019,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 17.36,
+        "energy_ry": -898.28124038,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "04_mp-1186276_Nd3Ho": {
+        "name": "04_mp-1186276_Nd3Ho",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 4.7258,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 3.69,
+        "energy_ry": -635.24589035,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "05_mp-1071216_Pr2Co2SiC": {
+        "name": "05_mp-1071216_Pr2Co2SiC",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 31.6774,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 30.73,
+        "energy_ry": -780.24049556,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "06_mp-1218057_Ta5Ga2Sn": {
+        "name": "06_mp-1218057_Ta5Ga2Sn",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 23.7625,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 22.8,
+        "energy_ry": -2229.28827871,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "07_mp-20242_RbMnAs": {
+        "name": "07_mp-20242_RbMnAs",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 7.0293,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 6.13,
+        "energy_ry": -968.14856367,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "08_mp-574620_CsYZnSe3": {
+        "name": "08_mp-574620_CsYZnSe3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 46.7867,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 45.82,
+        "energy_ry": -2548.96816723,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "09_mp-33024_H2S": {
+        "name": "09_mp-33024_H2S",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 8.8812,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 7.96,
+        "energy_ry": -97.7481058,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "10_mp-1222364_LiLaNb4O12": {
+        "name": "10_mp-1222364_LiLaNb4O12",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 112.3232,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 111.33,
+        "energy_ry": -981.5279128,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "11_mp-568838_Hg4I7": {
+        "name": "11_mp-568838_Hg4I7",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 7.4311,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 6.48,
+        "energy_ry": -1514.26644733,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "12_mp-11544_Yb2Pb": {
+        "name": "12_mp-11544_Yb2Pb",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 8.6316,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 7.69,
+        "energy_ry": -1308.60873556,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "13_mp-1224940_Ga3Ni12Sn": {
+        "name": "13_mp-1224940_Ga3Ni12Sn",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 13.8379,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 12.85,
+        "energy_ry": -4643.69985632,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "14_mp-1218151_SrNdCoO4": {
+        "name": "14_mp-1218151_SrNdCoO4",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 57.3709,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 56.48,
+        "energy_ry": -583.8441082,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "15_mp-19318_Ag2MoO4": {
+        "name": "15_mp-19318_Ag2MoO4",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 16.2989,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 15.34,
+        "energy_ry": -1785.78977354,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "16_mp-1225075_Fe9B4Rh3": {
+        "name": "16_mp-1225075_Fe9B4Rh3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 23.4608,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 22.53,
+        "energy_ry": -2983.35431654,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "17_mp-1186976_Sc3Sn": {
+        "name": "17_mp-1186976_Sc3Sn",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 6.0782,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 5.16,
+        "energy_ry": -896.22245247,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "18_mp-865356_Tm2MgAl": {
+        "name": "18_mp-865356_Tm2MgAl",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 6.3787,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 5.47,
+        "energy_ry": -306.94174712,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "19_mp-1186556_PmDyTl2": {
+        "name": "19_mp-1186556_PmDyTl2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 7.4806,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 6.55,
+        "energy_ry": -408.2508907,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "20_mp-1218018_Ta2GaNi3": {
+        "name": "20_mp-1218018_Ta2GaNi3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 8.3833,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 7.41,
+        "energy_ry": -2840.48033556,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "21_mp-571547_Te2Au": {
+        "name": "21_mp-571547_Te2Au",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 13.7446,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 12.82,
+        "energy_ry": -2863.39798221,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "22_mp-1080350_CeSe2": {
+        "name": "22_mp-1080350_CeSe2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 19.9518,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 19.05,
+        "energy_ry": -1670.03086697,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "23_mp-1173936_Li3Mn2CoO6": {
+        "name": "23_mp-1173936_Li3Mn2CoO6",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 29.1239,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 28.2,
+        "energy_ry": -983.73117208,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "24_mp-504567_Mn3CuO42": {
+        "name": "24_mp-504567_Mn3CuO42",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 50.8643,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 49.92,
+        "energy_ry": -1676.28060414,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "25_mp-978968_Ti3O2": {
+        "name": "25_mp-978968_Ti3O2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 40.4417,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 39.46,
+        "energy_ry": -845.45382426,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "26_mp-1205536_La2Os2I": {
+        "name": "26_mp-1205536_La2Os2I",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 21.257,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 20.25,
+        "energy_ry": -1142.55222693,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "27_mp-1095372_MnBi4S7": {
+        "name": "27_mp-1095372_MnBi4S7",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 49.4574,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 48.54,
+        "energy_ry": -1028.90652896,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "28_mp-11841_CeAg": {
+        "name": "28_mp-11841_CeAg",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 3.8304,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 2.91,
+        "energy_ry": -381.52003856,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "29_mp-1029367_MnCoN2": {
+        "name": "29_mp-1029367_MnCoN2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 50.1651,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 49.21,
+        "energy_ry": -565.44653869,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "30_mp-1228010_BaCu6Te6S": {
+        "name": "30_mp-1228010_BaCu6Te6S",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 21.2588,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 20.34,
+        "energy_ry": -3612.18890675,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "31_mp-867121_LiY2Pt": {
+        "name": "31_mp-867121_LiY2Pt",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 10.2862,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 9.37,
+        "energy_ry": -438.98107908,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "32_mp-1224655_GdYFeO32": {
+        "name": "32_mp-1224655_GdYFeO32",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 17.9994,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 17.04,
+        "energy_ry": -1730.57427842,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "33_mp-1226628_CeMnAl": {
+        "name": "33_mp-1226628_CeMnAl",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 25.7077,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 24.79,
+        "energy_ry": -587.83810525,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "34_mp-559051_BaBiO3": {
+        "name": "34_mp-559051_BaBiO3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 18.0002,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 17.07,
+        "energy_ry": -1278.72871257,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "35_mp-1219595_RbHgSbTe3": {
+        "name": "35_mp-1219595_RbHgSbTe3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 37.3897,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 36.41,
+        "energy_ry": -2397.26081813,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "36_mp-1522522_BaCeEuNbO6": {
+        "name": "36_mp-1522522_BaCeEuNbO6",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 25.6174,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 24.68,
+        "energy_ry": -1067.01354068,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "37_mp-1105577_La5RuPb3": {
+        "name": "37_mp-1105577_La5RuPb3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 26.9698,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 26.01,
+        "energy_ry": -1951.74465034,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "38_mp-1221954_MgTi2ZnO6": {
+        "name": "38_mp-1221954_MgTi2ZnO6",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 27.4689,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 26.53,
+        "energy_ry": -973.75932556,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "39_mp-8724_K2TeO3": {
+        "name": "39_mp-8724_K2TeO3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 10.585,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 9.69,
+        "energy_ry": -858.65443997,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "40_mp-541840_DyC2": {
+        "name": "40_mp-541840_DyC2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 15.0956,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 14.15,
+        "energy_ry": -110.95536574,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "41_mp-1288734_YCoO3": {
+        "name": "41_mp-1288734_YCoO3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 34.3847,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 33.41,
+        "energy_ry": -1948.92143908,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "42_mp-754379_Mn3O2F2": {
+        "name": "42_mp-754379_Mn3O2F2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 37.8444,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 36.9,
+        "energy_ry": -1768.79415505,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "43_mp-1078369_Gd2Al4CoGe2": {
+        "name": "43_mp-1078369_Gd2Al4CoGe2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 134.4658,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 133.53,
+        "energy_ry": -848.75653093,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "44_mp-630372_Tb4Ga6FeGe6": {
+        "name": "44_mp-630372_Tb4Ga6FeGe6",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 17.8021,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 16.81,
+        "energy_ry": -2582.00693416,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "45_mp-555044_DyCuS2": {
+        "name": "45_mp-555044_DyCuS2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 15.9991,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 15.05,
+        "energy_ry": -2042.35969394,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "46_mp-1214580_Ba3CdSiO42": {
+        "name": "46_mp-1214580_Ba3CdSiO42",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 9.0354,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 8.09,
+        "energy_ry": -802.20934466,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "47_mp-1213178_Cu2AgHSeO52": {
+        "name": "47_mp-1213178_Cu2AgHSeO52",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 36.0394,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 35.09,
+        "energy_ry": -1884.28780787,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "48_mp-1219943_Pb2SeS": {
+        "name": "48_mp-1219943_Pb2SeS",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 4.5773,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 3.62,
+        "energy_ry": -546.23621731,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "49_mp-1002123_KZrS2": {
+        "name": "49_mp-1002123_KZrS2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 31.5746,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 30.62,
+        "energy_ry": -205.947604,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "50_mp-5305_CuAsS": {
+        "name": "50_mp-5305_CuAsS",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 10.9355,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 10.02,
+        "energy_ry": -2453.86520179,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "51_mp-1207396_Zr2FeB2Ru5": {
+        "name": "51_mp-1207396_Zr2FeB2Ru5",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 12.2912,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 11.35,
+        "energy_ry": -2952.08913395,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "52_mp-1272616_BaYMnCuO5": {
+        "name": "52_mp-1272616_BaYMnCuO5",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 46.2079,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 45.23,
+        "energy_ry": -1801.47238675,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "53_mp-1018783_LiBeB": {
+        "name": "53_mp-1018783_LiBeB",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 5.8277,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 4.87,
+        "energy_ry": -96.45610656,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "54_mp-9061_KPdF3": {
+        "name": "54_mp-9061_KPdF3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 3.3228,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 2.37,
+        "energy_ry": -479.18479365,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "55_mp-21138_MoPb2O5": {
+        "name": "55_mp-21138_MoPb2O5",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 31.2277,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 30.32,
+        "energy_ry": -1175.28561299,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "56_mp-23041_SbSI": {
+        "name": "56_mp-23041_SbSI",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 7.7317,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 6.76,
+        "energy_ry": -919.70776322,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "57_mp-8535_ErSi2Rh3": {
+        "name": "57_mp-8535_ErSi2Rh3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 36.4792,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 35.53,
+        "energy_ry": -1622.84187849,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "58_mp-1226911_Ce4SmO10": {
+        "name": "58_mp-1226911_Ce4SmO10",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 37.3893,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 36.44,
+        "energy_ry": -697.69912396,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "59_mp-1185948_MgPt2": {
+        "name": "59_mp-1185948_MgPt2",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 5.3772,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 4.4,
+        "energy_ry": -1282.57631336,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "60_mp-772421_KLi2FeO3": {
+        "name": "60_mp-772421_KLi2FeO3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 25.0171,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 23.97,
+        "energy_ry": -878.05856537,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "61_mp-1183834_CeHo3": {
+        "name": "61_mp-1183834_CeHo3",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 3.2223,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 2.28,
+        "energy_ry": -336.37248828,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "62_mp-1105620_Na4SrSiO33": {
+        "name": "62_mp-1105620_Na4SrSiO33",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 27.9708,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 26.97,
+        "energy_ry": -758.9337784,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      },
+      "63_mp-752664_LiCoPO4": {
+        "name": "63_mp-752664_LiCoPO4",
+        "program": "pw",
+        "group": "default",
+        "wall_s": 37.7921,
+        "converged": true,
+        "timed_out": false,
+        "qe_wall_s": 36.88,
+        "energy_ry": -933.59546496,
+        "freqs_cm1": null,
+        "eps_inf": null,
+        "error": ""
+      }
+    }
+  ],
+  "same_grid": {
+    "04_mp-1186276_Nd3Ho@64x64x64": {
+      "energy_ry": -635.24589035,
+      "converged": true
+    },
+    "54_mp-9061_KPdF3@54x54x54": {
+      "energy_ry": -479.18479313,
+      "converged": true
+    }
+  },
+  "n_baseline_passes": 1,
+  "batched_lanes1": {
+    "1": [
+      {
+        "wall_s": 3.615,
+        "export_s": 1.485,
+        "bucket_sizes": [
+          1
+        ],
+        "n_converged": 1,
+        "converged": [
+          true
+        ],
+        "scf_iters": [
+          10
+        ],
+        "energies_ry": [
+          -2054.9513678860194
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ]
+        ]
+      },
+      {
+        "wall_s": 3.391,
+        "export_s": 1.458,
+        "bucket_sizes": [
+          1
+        ],
+        "n_converged": 1,
+        "converged": [
+          true
+        ],
+        "scf_iters": [
+          10
+        ],
+        "energies_ry": [
+          -2054.9513678860308
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ]
+        ]
+      }
+    ],
+    "4": [
+      {
+        "wall_s": 31.633,
+        "export_s": 6.97,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 4,
+        "converged": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10
+        ],
+        "energies_ry": [
+          -2054.9513678859967,
+          -2127.700724241856,
+          -1106.7134863837216,
+          -898.2812403799245
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ]
+        ]
+      },
+      {
+        "wall_s": 31.695,
+        "export_s": 7.032,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 4,
+        "converged": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10
+        ],
+        "energies_ry": [
+          -2054.951367885974,
+          -2127.70072424184,
+          -1106.7134863837093,
+          -898.2812403799411
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ]
+        ]
+      }
+    ],
+    "8": [
+      {
+        "wall_s": 60.881,
+        "export_s": 15.163,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 8,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16
+        ],
+        "energies_ry": [
+          -2054.9513678860267,
+          -2127.7007242418867,
+          -1106.7134863837107,
+          -898.2812403799222,
+          -635.2458903528903,
+          -780.2404955557431,
+          -2229.2882787073686,
+          -968.1485636679145
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ]
+        ]
+      },
+      {
+        "wall_s": 60.494,
+        "export_s": 14.936,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 8,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16
+        ],
+        "energies_ry": [
+          -2054.951367886033,
+          -2127.7007242419027,
+          -1106.7134863837396,
+          -898.28124037994,
+          -635.2458903529024,
+          -780.2404955557408,
+          -2229.2882787073636,
+          -968.1485636679832
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ]
+        ]
+      }
+    ],
+    "16": [
+      {
+        "wall_s": 192.324,
+        "export_s": 40.278,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 16,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15
+        ],
+        "energies_ry": [
+          -2054.9513678860058,
+          -2127.7007242418385,
+          -1106.7134863837516,
+          -898.2812403799433,
+          -635.2458903528783,
+          -780.2404955557297,
+          -2229.2882787073213,
+          -968.1485636679729,
+          -2548.9681672284105,
+          -97.74810580497899,
+          -981.5279127988622,
+          -1514.2664473334173,
+          -1308.6087355615136,
+          -4643.699856319162,
+          -583.8441081991296,
+          -1785.7897735370789
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ]
+        ]
+      },
+      {
+        "wall_s": 190.491,
+        "export_s": 39.202,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 16,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15
+        ],
+        "energies_ry": [
+          -2054.9513678860403,
+          -2127.700724241866,
+          -1106.7134863837148,
+          -898.2812403799401,
+          -635.2458903528939,
+          -780.2404955557325,
+          -2229.2882787073404,
+          -968.1485636679437,
+          -2548.968167228298,
+          -97.74810580497498,
+          -981.5279127988542,
+          -1514.2664473334307,
+          -1308.6087355615407,
+          -4643.699856319206,
+          -583.8441081991367,
+          -1785.7897735371184
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ]
+        ]
+      }
+    ],
+    "32": [
+      {
+        "wall_s": 338.33,
+        "export_s": 69.271,
+        "bucket_sizes": [
+          2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 32,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15,
+          19,
+          10,
+          9,
+          10,
+          10,
+          11,
+          15,
+          24,
+          28,
+          12,
+          18,
+          24,
+          11,
+          15,
+          16,
+          11
+        ],
+        "energies_ry": [
+          -2054.9513678860217,
+          -2127.7007242418345,
+          -1106.713486383729,
+          -898.2812403799294,
+          -635.2458903514679,
+          -780.2404955557448,
+          -2229.288278707345,
+          -968.1485636679276,
+          -2548.968167228206,
+          -97.74810580497936,
+          -981.5279127988822,
+          -1514.2664473333898,
+          -1308.6087355614743,
+          -4643.699856319153,
+          -583.844108199131,
+          -1785.7897735371125,
+          -2983.3543165395154,
+          -896.2224524676913,
+          -306.94174711511926,
+          -408.2508907016994,
+          -2840.480335565523,
+          -2863.39798220794,
+          -1670.0308669678982,
+          -983.7311720830841,
+          -1676.2806041352546,
+          -845.4538242635043,
+          -1142.552226925974,
+          -1028.906528960633,
+          -381.52003855808016,
+          -565.4465386870055,
+          -3612.188906754931,
+          -438.9810790847286
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ]
+        ]
+      },
+      {
+        "wall_s": 337.821,
+        "export_s": 69.483,
+        "bucket_sizes": [
+          2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 32,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15,
+          19,
+          10,
+          9,
+          10,
+          10,
+          11,
+          15,
+          24,
+          28,
+          12,
+          18,
+          24,
+          11,
+          15,
+          16,
+          11
+        ],
+        "energies_ry": [
+          -2054.951367886011,
+          -2127.7007242418345,
+          -1106.713486383714,
+          -898.2812403799211,
+          -635.2458903514677,
+          -780.2404955557381,
+          -2229.2882787073486,
+          -968.1485636679453,
+          -2548.9681672282068,
+          -97.74810580498011,
+          -981.5279127988608,
+          -1514.2664473334269,
+          -1308.608735561465,
+          -4643.699856319281,
+          -583.8441081991378,
+          -1785.7897735370984,
+          -2983.3543165394813,
+          -896.2224524676785,
+          -306.9417471151184,
+          -408.25089070170543,
+          -2840.480335565436,
+          -2863.397982207944,
+          -1670.030866967917,
+          -983.7311720830786,
+          -1676.2806041352414,
+          -845.4538242635053,
+          -1142.5522269256817,
+          -1028.9065289606244,
+          -381.52003855807953,
+          -565.4465386869992,
+          -3612.188906754921,
+          -438.981079084731
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ]
+        ]
+      }
+    ],
+    "64": [
+      {
+        "wall_s": 710.775,
+        "export_s": 141.578,
+        "bucket_sizes": [
+          2,
+          2,
+          2,
+          2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 64,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15,
+          19,
+          10,
+          9,
+          10,
+          10,
+          11,
+          15,
+          24,
+          28,
+          12,
+          18,
+          24,
+          11,
+          15,
+          16,
+          11,
+          18,
+          14,
+          14,
+          14,
+          16,
+          15,
+          14,
+          17,
+          11,
+          22,
+          26,
+          15,
+          16,
+          13,
+          15,
+          19,
+          13,
+          12,
+          14,
+          15,
+          30,
+          12,
+          13,
+          17,
+          13,
+          13,
+          19,
+          10,
+          23,
+          11,
+          15,
+          29
+        ],
+        "energies_ry": [
+          -2054.9513678859835,
+          -2127.700724241797,
+          -1106.713486383714,
+          -898.2812403799128,
+          -635.2458903514874,
+          -780.2404955557279,
+          -2229.288278707309,
+          -968.1485636679546,
+          -2548.9681672282654,
+          -97.74810580497767,
+          -981.5279127988196,
+          -1514.2664473333255,
+          -1308.6087355614907,
+          -4643.699856319182,
+          -583.844108199129,
+          -1785.789773537073,
+          -2983.354316539428,
+          -896.2224524676702,
+          -306.9417471151136,
+          -408.2508907017012,
+          -2840.4803355654785,
+          -2863.397982207882,
+          -1670.0308669679318,
+          -983.7311720830545,
+          -1676.2806041352264,
+          -845.4538242634833,
+          -1142.5522269259961,
+          -1028.9065289605696,
+          -381.520038558079,
+          -565.4465386869998,
+          -3612.188906754701,
+          -438.98107908472326,
+          -1730.5742784235572,
+          -587.8381052489334,
+          -1278.728712572358,
+          -2397.260818105978,
+          -1067.0135406864135,
+          -1951.7446503364824,
+          -973.7593255633059,
+          -858.6544399710341,
+          -110.9553657383012,
+          -1948.9214390846712,
+          -1768.7941550545675,
+          -848.7565309294105,
+          -2582.00693416279,
+          -2042.3596939433373,
+          -802.2093446564663,
+          -1884.2878078727042,
+          -546.2362173249086,
+          -205.94760400325404,
+          -2453.865201788793,
+          -2952.0891339505706,
+          -1801.4723867507669,
+          -96.45610655516015,
+          -479.18479312747354,
+          -1175.2856129894667,
+          -919.7077632195109,
+          -1622.8418784890328,
+          -697.6991239561685,
+          -1282.5763133620662,
+          -878.0585653754946,
+          -336.3724882801465,
+          -758.9337783971184,
+          -933.5954649577042
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            64,
+            72,
+            72
+          ],
+          [
+            72,
+            72,
+            120
+          ],
+          [
+            96,
+            96,
+            144
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            125,
+            125,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            80
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            60,
+            72,
+            90
+          ],
+          [
+            125,
+            125,
+            125
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            80,
+            160
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            64,
+            64,
+            96
+          ],
+          [
+            50,
+            50,
+            72
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            48,
+            64,
+            144
+          ],
+          [
+            108,
+            108,
+            36
+          ],
+          [
+            72,
+            72,
+            108
+          ],
+          [
+            36,
+            45,
+            72
+          ],
+          [
+            48,
+            48,
+            48
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            64,
+            64,
+            72
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            64,
+            100,
+            64
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            64,
+            72,
+            72
+          ],
+          [
+            72,
+            72,
+            120
+          ],
+          [
+            96,
+            96,
+            144
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            125,
+            125,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            80
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            60,
+            72,
+            90
+          ],
+          [
+            125,
+            125,
+            125
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            80,
+            160
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            64,
+            64,
+            96
+          ],
+          [
+            50,
+            50,
+            72
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            48,
+            64,
+            144
+          ],
+          [
+            108,
+            108,
+            36
+          ],
+          [
+            72,
+            72,
+            108
+          ],
+          [
+            36,
+            45,
+            72
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            64,
+            64,
+            72
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            64,
+            100,
+            64
+          ]
+        ]
+      },
+      {
+        "wall_s": 706.435,
+        "export_s": 139.075,
+        "bucket_sizes": [
+          2,
+          2,
+          2,
+          2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 64,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15,
+          19,
+          10,
+          9,
+          10,
+          10,
+          11,
+          15,
+          24,
+          28,
+          12,
+          18,
+          24,
+          11,
+          15,
+          16,
+          11,
+          18,
+          14,
+          14,
+          14,
+          16,
+          15,
+          14,
+          17,
+          11,
+          22,
+          26,
+          15,
+          16,
+          13,
+          15,
+          19,
+          13,
+          12,
+          14,
+          15,
+          30,
+          12,
+          13,
+          17,
+          13,
+          13,
+          19,
+          10,
+          23,
+          11,
+          15,
+          29
+        ],
+        "energies_ry": [
+          -2054.9513678859757,
+          -2127.700724241849,
+          -1106.7134863837666,
+          -898.2812403799262,
+          -635.2458903514598,
+          -780.2404955557348,
+          -2229.288278707289,
+          -968.1485636679437,
+          -2548.9681672280867,
+          -97.7481058049797,
+          -981.5279127988225,
+          -1514.26644733334,
+          -1308.6087355614825,
+          -4643.6998563191855,
+          -583.8441081991211,
+          -1785.7897735370748,
+          -2983.3543165394744,
+          -896.2224524676741,
+          -306.94174711511295,
+          -408.25089070169713,
+          -2840.48033556548,
+          -2863.3979822078995,
+          -1670.0308669679143,
+          -983.7311720830515,
+          -1676.2806041350816,
+          -845.4538242634958,
+          -1142.5522269261216,
+          -1028.906528960607,
+          -381.52003855807703,
+          -565.446538686999,
+          -3612.188906754607,
+          -438.981079084725,
+          -1730.5742784235624,
+          -587.8381052489259,
+          -1278.728712572358,
+          -2397.260818105991,
+          -1067.0135406864174,
+          -1951.7446503378524,
+          -973.7593255632694,
+          -858.6544399710153,
+          -110.95536573830137,
+          -1948.921439084665,
+          -1768.7941550545502,
+          -848.7565309294451,
+          -2582.0069341627604,
+          -2042.3596939432773,
+          -802.2093446564636,
+          -1884.287807872748,
+          -546.236217324899,
+          -205.94760400325157,
+          -2453.8652017887894,
+          -2952.089133950523,
+          -1801.4723867507478,
+          -96.45610655515992,
+          -479.1847931274687,
+          -1175.285612989473,
+          -919.7077632195138,
+          -1622.8418784890086,
+          -697.6991239561848,
+          -1282.576313362074,
+          -878.0585653755242,
+          -336.37248828013765,
+          -758.933778397092,
+          -933.5954649577196
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            64,
+            72,
+            72
+          ],
+          [
+            72,
+            72,
+            120
+          ],
+          [
+            96,
+            96,
+            144
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            125,
+            125,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            80
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            60,
+            72,
+            90
+          ],
+          [
+            125,
+            125,
+            125
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            80,
+            160
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            64,
+            64,
+            96
+          ],
+          [
+            50,
+            50,
+            72
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            48,
+            64,
+            144
+          ],
+          [
+            108,
+            108,
+            36
+          ],
+          [
+            72,
+            72,
+            108
+          ],
+          [
+            36,
+            45,
+            72
+          ],
+          [
+            48,
+            48,
+            48
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            64,
+            64,
+            72
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            64,
+            100,
+            64
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            64,
+            72,
+            72
+          ],
+          [
+            72,
+            72,
+            120
+          ],
+          [
+            96,
+            96,
+            144
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            125,
+            125,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            80
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            60,
+            72,
+            90
+          ],
+          [
+            125,
+            125,
+            125
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            80,
+            160
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            64,
+            64,
+            96
+          ],
+          [
+            50,
+            50,
+            72
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            48,
+            64,
+            144
+          ],
+          [
+            108,
+            108,
+            36
+          ],
+          [
+            72,
+            72,
+            108
+          ],
+          [
+            36,
+            45,
+            72
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            64,
+            64,
+            72
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            64,
+            100,
+            64
+          ]
+        ]
+      }
+    ]
+  },
+  "batched": {
+    "1": [
+      {
+        "wall_s": 3.347,
+        "export_s": 1.401,
+        "bucket_sizes": [
+          1
+        ],
+        "n_converged": 1,
+        "converged": [
+          true
+        ],
+        "scf_iters": [
+          10
+        ],
+        "energies_ry": [
+          -2054.9513678860467
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ]
+        ]
+      },
+      {
+        "wall_s": 3.344,
+        "export_s": 1.406,
+        "bucket_sizes": [
+          1
+        ],
+        "n_converged": 1,
+        "converged": [
+          true
+        ],
+        "scf_iters": [
+          10
+        ],
+        "energies_ry": [
+          -2054.9513678860417
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ]
+        ]
+      }
+    ],
+    "4": [
+      {
+        "wall_s": 27.498,
+        "export_s": 7.224,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 4,
+        "converged": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10
+        ],
+        "energies_ry": [
+          -2054.951367885989,
+          -2127.700724241826,
+          -1106.7134863837039,
+          -898.2812403799368
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ]
+        ]
+      },
+      {
+        "wall_s": 27.993,
+        "export_s": 7.071,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 4,
+        "converged": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10
+        ],
+        "energies_ry": [
+          -2054.9513678860303,
+          -2127.700724241862,
+          -1106.7134863837182,
+          -898.2812403799351
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ]
+        ]
+      }
+    ],
+    "8": [
+      {
+        "wall_s": 51.335,
+        "export_s": 15.533,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 8,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16
+        ],
+        "energies_ry": [
+          -2054.951367885984,
+          -2127.7007242418367,
+          -1106.7134863837066,
+          -898.281240379926,
+          -635.245890352886,
+          -780.2404955557232,
+          -2229.288278707368,
+          -968.1485636679632
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ]
+        ]
+      },
+      {
+        "wall_s": 51.269,
+        "export_s": 14.951,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 8,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16
+        ],
+        "energies_ry": [
+          -2054.9513678859703,
+          -2127.7007242418713,
+          -1106.7134863837475,
+          -898.2812403799305,
+          -635.245890352891,
+          -780.2404955557158,
+          -2229.288278707317,
+          -968.1485636679665
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ]
+        ]
+      }
+    ],
+    "16": [
+      {
+        "wall_s": 155.953,
+        "export_s": 38.065,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 16,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15
+        ],
+        "energies_ry": [
+          -2054.9513678859744,
+          -2127.700724241806,
+          -1106.7134863837466,
+          -898.2812403799416,
+          -635.2458903528726,
+          -780.2404955557213,
+          -2229.2882787073604,
+          -968.1485636679447,
+          -2548.968167228256,
+          -97.74810580497575,
+          -981.5279127987613,
+          -1514.266447333339,
+          -1308.6087355615093,
+          -4643.699856319164,
+          -583.8441081991284,
+          -1785.789773537087
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ]
+        ]
+      },
+      {
+        "wall_s": 157.016,
+        "export_s": 38.825,
+        "bucket_sizes": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 16,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15
+        ],
+        "energies_ry": [
+          -2054.9513678860094,
+          -2127.7007242418504,
+          -1106.7134863837011,
+          -898.281240379931,
+          -635.2458903528828,
+          -780.2404955557207,
+          -2229.288278707332,
+          -968.1485636679622,
+          -2548.968167228427,
+          -97.74810580498064,
+          -981.5279127988175,
+          -1514.2664473334041,
+          -1308.6087355615048,
+          -4643.699856319187,
+          -583.8441081991308,
+          -1785.7897735371016
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ]
+        ]
+      }
+    ],
+    "32": [
+      {
+        "wall_s": 272.85,
+        "export_s": 66.964,
+        "bucket_sizes": [
+          2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 32,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15,
+          19,
+          10,
+          9,
+          10,
+          10,
+          11,
+          15,
+          24,
+          28,
+          12,
+          18,
+          24,
+          11,
+          15,
+          16,
+          11
+        ],
+        "energies_ry": [
+          -2054.9513678859794,
+          -2127.7007242418445,
+          -1106.713486383757,
+          -898.2812403799229,
+          -635.2458903514648,
+          -780.2404955557299,
+          -2229.2882787073518,
+          -968.1485636679369,
+          -2548.9681672283104,
+          -97.7481058049764,
+          -981.5279127990005,
+          -1514.266447333402,
+          -1308.6087355614768,
+          -4643.699856319156,
+          -583.8441081991299,
+          -1785.7897735370796,
+          -2983.3543165394035,
+          -896.2224524676764,
+          -306.9417471151159,
+          -408.2508907016914,
+          -2840.4803355654017,
+          -2863.3979822079154,
+          -1670.0308669678734,
+          -983.7311720830694,
+          -1676.2806041351707,
+          -845.4538242635115,
+          -1142.5522269258947,
+          -1028.906528960601,
+          -381.5200385580778,
+          -565.446538687001,
+          -3612.1889067547045,
+          -438.9810790847318
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ]
+        ]
+      },
+      {
+        "wall_s": 271.246,
+        "export_s": 67.387,
+        "bucket_sizes": [
+          2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 32,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15,
+          19,
+          10,
+          9,
+          10,
+          10,
+          11,
+          15,
+          24,
+          28,
+          12,
+          18,
+          24,
+          11,
+          15,
+          16,
+          11
+        ],
+        "energies_ry": [
+          -2054.951367885983,
+          -2127.7007242418367,
+          -1106.7134863837025,
+          -898.2812403799296,
+          -635.2458903514548,
+          -780.2404955557352,
+          -2229.28827870734,
+          -968.1485636679303,
+          -2548.9681672282804,
+          -97.74810580497804,
+          -981.5279127989928,
+          -1514.2664473334028,
+          -1308.6087355614513,
+          -4643.69985631916,
+          -583.8441081991301,
+          -1785.7897735371025,
+          -2983.354316539423,
+          -896.2224524676476,
+          -306.9417471151159,
+          -408.250890701706,
+          -2840.480335565399,
+          -2863.3979822078104,
+          -1670.030866967917,
+          -983.7311720830915,
+          -1676.2806041351537,
+          -845.453824263505,
+          -1142.5522269258665,
+          -1028.9065289606397,
+          -381.5200385580771,
+          -565.4465386870011,
+          -3612.1889067547913,
+          -438.98107908472355
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ]
+        ]
+      }
+    ],
+    "64": [
+      {
+        "wall_s": 565.538,
+        "export_s": 136.805,
+        "bucket_sizes": [
+          2,
+          2,
+          2,
+          2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 64,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15,
+          19,
+          10,
+          9,
+          10,
+          10,
+          11,
+          15,
+          24,
+          28,
+          12,
+          18,
+          24,
+          11,
+          15,
+          16,
+          11,
+          18,
+          14,
+          14,
+          14,
+          16,
+          15,
+          14,
+          17,
+          11,
+          22,
+          26,
+          15,
+          16,
+          13,
+          15,
+          19,
+          13,
+          12,
+          14,
+          15,
+          30,
+          12,
+          13,
+          17,
+          13,
+          13,
+          19,
+          10,
+          23,
+          11,
+          15,
+          29
+        ],
+        "energies_ry": [
+          -2054.9513678860194,
+          -2127.700724241864,
+          -1106.7134863837198,
+          -898.2812403799263,
+          -635.2458903514555,
+          -780.2404955557333,
+          -2229.288278707325,
+          -968.1485636679731,
+          -2548.9681672281963,
+          -97.74810580497953,
+          -981.5279127988036,
+          -1514.2664473334553,
+          -1308.6087355614466,
+          -4643.69985631917,
+          -583.8441081991441,
+          -1785.7897735371157,
+          -2983.3543165394394,
+          -896.2224524676848,
+          -306.94174711511954,
+          -408.2508907017041,
+          -2840.48033556543,
+          -2863.3979822079186,
+          -1670.0308669679227,
+          -983.7311720830778,
+          -1676.280604135087,
+          -845.4538242634978,
+          -1142.5522269260255,
+          -1028.9065289606115,
+          -381.5200385580792,
+          -565.4465386870047,
+          -3612.188906754812,
+          -438.9810790847281,
+          -1730.5742784235822,
+          -587.8381052489242,
+          -1278.72871257232,
+          -2397.2608181061655,
+          -1067.013540686411,
+          -1951.7446503378376,
+          -973.759325563301,
+          -858.6544399710126,
+          -110.95536573830123,
+          -1948.9214390846864,
+          -1768.7941550545142,
+          -848.7565309294334,
+          -2582.0069341630306,
+          -2042.359693943306,
+          -802.2093446564854,
+          -1884.2878078727945,
+          -546.2362173249194,
+          -205.94760400325316,
+          -2453.865201788864,
+          -2952.0891339504806,
+          -1801.4723867508021,
+          -96.4561065551597,
+          -479.18479312747496,
+          -1175.2856129894215,
+          -919.7077632195309,
+          -1622.8418784890375,
+          -697.6991239561763,
+          -1282.576313362073,
+          -878.0585653755064,
+          -336.3724882801472,
+          -758.9337783971189,
+          -933.5954649577149
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            64,
+            72,
+            72
+          ],
+          [
+            72,
+            72,
+            120
+          ],
+          [
+            96,
+            96,
+            144
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            125,
+            125,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            80
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            60,
+            72,
+            90
+          ],
+          [
+            125,
+            125,
+            125
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            80,
+            160
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            64,
+            64,
+            96
+          ],
+          [
+            50,
+            50,
+            72
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            48,
+            64,
+            144
+          ],
+          [
+            108,
+            108,
+            36
+          ],
+          [
+            72,
+            72,
+            108
+          ],
+          [
+            36,
+            45,
+            72
+          ],
+          [
+            48,
+            48,
+            48
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            64,
+            64,
+            72
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            64,
+            100,
+            64
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            64,
+            72,
+            72
+          ],
+          [
+            72,
+            72,
+            120
+          ],
+          [
+            96,
+            96,
+            144
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            125,
+            125,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            80
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            60,
+            72,
+            90
+          ],
+          [
+            125,
+            125,
+            125
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            80,
+            160
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            64,
+            64,
+            96
+          ],
+          [
+            50,
+            50,
+            72
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            48,
+            64,
+            144
+          ],
+          [
+            108,
+            108,
+            36
+          ],
+          [
+            72,
+            72,
+            108
+          ],
+          [
+            36,
+            45,
+            72
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            64,
+            64,
+            72
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            64,
+            100,
+            64
+          ]
+        ]
+      },
+      {
+        "wall_s": 563.518,
+        "export_s": 135.576,
+        "bucket_sizes": [
+          2,
+          2,
+          2,
+          2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "n_converged": 64,
+        "converged": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "scf_iters": [
+          10,
+          14,
+          16,
+          10,
+          11,
+          15,
+          10,
+          16,
+          16,
+          15,
+          17,
+          17,
+          10,
+          17,
+          19,
+          15,
+          19,
+          10,
+          9,
+          10,
+          10,
+          11,
+          15,
+          24,
+          28,
+          12,
+          18,
+          24,
+          11,
+          15,
+          16,
+          11,
+          18,
+          14,
+          14,
+          14,
+          16,
+          15,
+          14,
+          17,
+          11,
+          22,
+          26,
+          15,
+          16,
+          13,
+          15,
+          19,
+          13,
+          12,
+          14,
+          15,
+          30,
+          12,
+          13,
+          17,
+          13,
+          13,
+          19,
+          10,
+          23,
+          11,
+          15,
+          29
+        ],
+        "energies_ry": [
+          -2054.9513678860303,
+          -2127.7007242418485,
+          -1106.7134863837384,
+          -898.2812403799354,
+          -635.2458903514787,
+          -780.2404955557404,
+          -2229.2882787073268,
+          -968.1485636679162,
+          -2548.968167228524,
+          -97.74810580497899,
+          -981.5279127988154,
+          -1514.2664473334542,
+          -1308.6087355614804,
+          -4643.699856319163,
+          -583.8441081991401,
+          -1785.7897735371125,
+          -2983.354316539423,
+          -896.2224524676726,
+          -306.9417471151191,
+          -408.25089070170606,
+          -2840.4803355654394,
+          -2863.3979822078945,
+          -1670.0308669678486,
+          -983.7311720830457,
+          -1676.2806041352467,
+          -845.4538242635003,
+          -1142.5522269261976,
+          -1028.9065289606128,
+          -381.52003855807527,
+          -565.4465386870014,
+          -3612.1889067549005,
+          -438.98107908472906,
+          -1730.574278423554,
+          -587.8381052489318,
+          -1278.7287125724065,
+          -2397.260818106141,
+          -1067.0135406864192,
+          -1951.7446503366475,
+          -973.7593255632821,
+          -858.6544399710207,
+          -110.95536573830123,
+          -1948.921439084656,
+          -1768.7941550545343,
+          -848.7565309294276,
+          -2582.006934163075,
+          -2042.3596939433105,
+          -802.2093446564702,
+          -1884.2878078727688,
+          -546.2362173248997,
+          -205.94760400326035,
+          -2453.8652017888508,
+          -2952.0891339505015,
+          -1801.4723867508385,
+          -96.45610655516025,
+          -479.1847931274533,
+          -1175.285612989475,
+          -919.7077632195239,
+          -1622.841878489039,
+          -697.6991239561801,
+          -1282.5763133620799,
+          -878.0585653755161,
+          -336.37248828014305,
+          -758.93377839712,
+          -933.5954649577168
+        ],
+        "own_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            54
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            64,
+            72,
+            72
+          ],
+          [
+            72,
+            72,
+            120
+          ],
+          [
+            96,
+            96,
+            144
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            125,
+            125,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            80
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            60,
+            72,
+            90
+          ],
+          [
+            125,
+            125,
+            125
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            80,
+            160
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            64,
+            64,
+            96
+          ],
+          [
+            50,
+            50,
+            72
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            48,
+            64,
+            144
+          ],
+          [
+            108,
+            108,
+            36
+          ],
+          [
+            72,
+            72,
+            108
+          ],
+          [
+            36,
+            45,
+            72
+          ],
+          [
+            48,
+            48,
+            48
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            64,
+            64,
+            72
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            64,
+            100,
+            64
+          ]
+        ],
+        "batch_box": [
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            96,
+            96,
+            75
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            90,
+            90,
+            48
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            72
+          ],
+          [
+            60,
+            90,
+            90
+          ],
+          [
+            54,
+            54,
+            100
+          ],
+          [
+            96,
+            96,
+            128
+          ],
+          [
+            60,
+            64,
+            64
+          ],
+          [
+            120,
+            120,
+            120
+          ],
+          [
+            96,
+            96,
+            72
+          ],
+          [
+            48,
+            72,
+            90
+          ],
+          [
+            45,
+            45,
+            180
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            80,
+            80,
+            80
+          ],
+          [
+            80,
+            54,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            60,
+            60,
+            96
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            64,
+            81,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            60
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            60,
+            60,
+            240
+          ],
+          [
+            81,
+            81,
+            144
+          ],
+          [
+            36,
+            36,
+            54
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            81,
+            80,
+            81
+          ],
+          [
+            60,
+            60,
+            60
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            64,
+            72,
+            72
+          ],
+          [
+            72,
+            72,
+            120
+          ],
+          [
+            96,
+            96,
+            144
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            125,
+            125,
+            90
+          ],
+          [
+            64,
+            64,
+            64
+          ],
+          [
+            72,
+            72,
+            80
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            64,
+            72,
+            90
+          ],
+          [
+            60,
+            72,
+            90
+          ],
+          [
+            125,
+            125,
+            125
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            80,
+            160
+          ],
+          [
+            72,
+            72,
+            96
+          ],
+          [
+            64,
+            64,
+            96
+          ],
+          [
+            50,
+            50,
+            72
+          ],
+          [
+            81,
+            81,
+            81
+          ],
+          [
+            48,
+            64,
+            144
+          ],
+          [
+            108,
+            108,
+            36
+          ],
+          [
+            72,
+            72,
+            108
+          ],
+          [
+            36,
+            45,
+            72
+          ],
+          [
+            54,
+            54,
+            54
+          ],
+          [
+            90,
+            90,
+            90
+          ],
+          [
+            48,
+            100,
+            120
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            60,
+            60,
+            54
+          ],
+          [
+            64,
+            64,
+            72
+          ],
+          [
+            45,
+            45,
+            45
+          ],
+          [
+            75,
+            75,
+            75
+          ],
+          [
+            64,
+            100,
+            64
+          ]
+        ]
+      }
+    ]
+  },
+  "scaling": [
+    {
+      "n_systems": 1,
+      "baseline_wall_s": 6.977,
+      "baseline_internal_clock_s": 5.82,
+      "batched_wall_s": 3.347,
+      "batched_wall_s_all_runs": [
+        3.347,
+        3.344
+      ],
+      "batched_wall_s_one_lane": [
+        3.615,
+        3.391
+      ],
+      "batched_export_s": 1.401,
+      "bucket_sizes": [
+        1
+      ],
+      "batched_converged": 1,
+      "baseline_converged": 1,
+      "speedup": 2.08,
+      "speedup_without_baseline_startup": 1.74,
+      "max_abs_dE_ry": 3.9531187212560326e-09,
+      "median_abs_dE_ry": 3.9531187212560326e-09,
+      "n_on_a_shared_grid": 0,
+      "n_checked_on_batch_grid": 1,
+      "max_abs_dE_ry_on_batch_grid": 3.9531187212560326e-09
+    },
+    {
+      "n_systems": 4,
+      "baseline_wall_s": 76.566,
+      "baseline_internal_clock_s": 72.52,
+      "batched_wall_s": 27.993,
+      "batched_wall_s_all_runs": [
+        27.498,
+        27.993
+      ],
+      "batched_wall_s_one_lane": [
+        31.633,
+        31.695
+      ],
+      "batched_export_s": 7.071,
+      "bucket_sizes": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "batched_converged": 4,
+      "baseline_converged": 4,
+      "speedup": 2.74,
+      "speedup_without_baseline_startup": 2.59,
+      "max_abs_dE_ry": 2.371825758018531e-08,
+      "median_abs_dE_ry": 2.915840013884008e-09,
+      "n_on_a_shared_grid": 0,
+      "n_checked_on_batch_grid": 4,
+      "max_abs_dE_ry_on_batch_grid": 2.371825758018531e-08
+    },
+    {
+      "n_systems": 8,
+      "baseline_wall_s": 143.761,
+      "baseline_internal_clock_s": 135.87,
+      "batched_wall_s": 51.335,
+      "batched_wall_s_all_runs": [
+        51.335,
+        51.269
+      ],
+      "batched_wall_s_one_lane": [
+        60.881,
+        60.494
+      ],
+      "batched_export_s": 15.533,
+      "bucket_sizes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "batched_converged": 8,
+      "baseline_converged": 8,
+      "speedup": 2.8,
+      "speedup_without_baseline_startup": 2.65,
+      "max_abs_dE_ry": 2.3706661522737704e-08,
+      "median_abs_dE_ry": 2.7590658646658994e-09,
+      "n_on_a_shared_grid": 0,
+      "n_checked_on_batch_grid": 8,
+      "max_abs_dE_ry_on_batch_grid": 2.3706661522737704e-08
+    },
+    {
+      "n_systems": 16,
+      "baseline_wall_s": 415.323,
+      "baseline_internal_clock_s": 399.82,
+      "batched_wall_s": 157.016,
+      "batched_wall_s_all_runs": [
+        155.953,
+        157.016
+      ],
+      "batched_wall_s_one_lane": [
+        192.324,
+        190.491
+      ],
+      "batched_export_s": 38.825,
+      "bucket_sizes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "batched_converged": 16,
+      "baseline_converged": 16,
+      "speedup": 2.65,
+      "speedup_without_baseline_startup": 2.55,
+      "max_abs_dE_ry": 2.3701204554527067e-08,
+      "median_abs_dE_ry": 2.352919636905426e-09,
+      "n_on_a_shared_grid": 0,
+      "n_checked_on_batch_grid": 16,
+      "max_abs_dE_ry_on_batch_grid": 2.3701204554527067e-08
+    },
+    {
+      "n_systems": 32,
+      "baseline_wall_s": 777.486,
+      "baseline_internal_clock_s": 747.01,
+      "batched_wall_s": 272.85,
+      "batched_wall_s_all_runs": [
+        272.85,
+        271.246
+      ],
+      "batched_wall_s_one_lane": [
+        338.33,
+        337.821
+      ],
+      "batched_export_s": 66.964,
+      "bucket_sizes": [
+        2,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "batched_converged": 32,
+      "baseline_converged": 32,
+      "speedup": 2.85,
+      "speedup_without_baseline_startup": 2.74,
+      "max_abs_dE_ry": 2.3757138478686102e-08,
+      "median_abs_dE_ry": 2.4860469238774385e-09,
+      "n_on_a_shared_grid": 1,
+      "n_checked_on_batch_grid": 32,
+      "max_abs_dE_ry_on_batch_grid": 2.3757138478686102e-08
+    },
+    {
+      "n_systems": 64,
+      "baseline_wall_s": 1594.835,
+      "baseline_internal_clock_s": 1533.89,
+      "batched_wall_s": 565.538,
+      "batched_wall_s_all_runs": [
+        565.538,
+        563.518
+      ],
+      "batched_wall_s_one_lane": [
+        710.775,
+        706.435
+      ],
+      "batched_export_s": 136.805,
+      "bucket_sizes": [
+        2,
+        2,
+        2,
+        2,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "batched_converged": 64,
+      "baseline_converged": 64,
+      "speedup": 2.82,
+      "speedup_without_baseline_startup": 2.71,
+      "max_abs_dE_ry": 5.225250561124994e-07,
+      "median_abs_dE_ry": 2.7348505682311952e-09,
+      "n_on_a_shared_grid": 2,
+      "n_checked_on_batch_grid": 64,
+      "max_abs_dE_ry_on_batch_grid": 2.3834672902012244e-08
+    }
+  ]
+}

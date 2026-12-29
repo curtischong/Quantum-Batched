@@ -36,6 +36,8 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <numeric>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -117,6 +119,7 @@ struct HostSystemState {
     int nat = 0, nsp = 0, nspin = 1, npol = 1, domag = 0, noncolin = 0, lspinorb = 0;
     int okvan = 0, gamma_only = 0, doublegrid = 0;
     int nks = 0, npwx = 0, nbnd = 0, nkb = 0, nhm = 0;
+    int nbnd_deck = 0;  // bands of the deck; nbnd grows to the bucket maximum when the bucket mixes band counts
     int lgauss = 0, ngauss = 0, niter = 100, nmix = 8, nsym = 1;
     int iexch = 1, icorr = 4, igcx = 3, igcc = 4, is_hybrid = 0, colin_mag = 0, lsign = 0;
 
@@ -156,6 +159,7 @@ struct HostSystemState {
     std::vector<double2> deeq_nc;   // [4 * nat * nhm * nhm] if noncolin
     std::vector<double> deeq;       // [nspin * nat * nhm * nhm] if !noncolin
     std::vector<double2> vkb_sp;    // [nks * nsp * nhm * npwx]
+    std::vector<int32_t> vkb_species; // [nat] vkb_sp row of each atom slot, -1 for none (buckets that mix structures)
     std::vector<double2> evc;       // [nks * nbnd * npol * npwx]
 
     // Symmetry ops
@@ -317,7 +321,7 @@ static bool load_vyv1_file(const char* path, HostSystemState& st) {
     st.nat = hi[20]; st.nsp = hi[21]; st.nspin = hi[22]; st.npol = hi[23];
     st.domag = hi[24]; st.noncolin = hi[25]; st.lspinorb = hi[26];
     st.okvan = hi[27]; st.gamma_only = hi[28]; st.doublegrid = hi[29];
-    st.nks = hi[30]; st.npwx = hi[31]; st.nbnd = hi[32]; st.nkb = hi[33]; st.nhm = hi[34];
+    st.nks = hi[30]; st.npwx = hi[31]; st.nbnd = st.nbnd_deck = hi[32]; st.nkb = hi[33]; st.nhm = hi[34];
     st.lgauss = hi[35]; st.ngauss = hi[36]; st.niter = hi[37]; st.nmix = hi[38]; st.nsym = hi[39];
     st.iexch = hi[40]; st.icorr = hi[41]; st.igcx = hi[42]; st.igcc = hi[43];
     st.is_hybrid = hi[44]; st.colin_mag = hi[45]; st.lsign = hi[46];
@@ -619,11 +623,23 @@ static bool load_vyv1_file(const char* path, HostSystemState& st) {
     return true;
 }
 
-// Common tensor strides for a bucket whose systems differ in lattice / G-sphere / k-count
+// Common tensor strides for a bucket whose systems differ in lattice / G-sphere / k-count,
+// in band count, or in their atoms
 struct PadDims {
-    int ngm = 0, ngms = 0, npwx = 0, nks = 0;
-    bool hetero = false;
+    int ngm = 0, ngms = 0, npwx = 0, nks = 0, nbnd = 0, nsp = 0, nhm = 0;
+    bool hetero = false;      // some per-slot table differs, so nothing is shared across B
+    bool bands = false;       // band counts differ
+    bool atoms = false;       // atom counts, species or projector layouts differ
+    std::vector<int32_t> nh;  // [nat] projectors of each atom slot in the bucket's common atom layout
 };
+
+// Atoms of a system ordered by falling projector count: atom slot i of the common layout holds atom order[i]
+static std::vector<int> atom_slot_order(const HostSystemState& s) {
+    std::vector<int> order(s.nat);
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return s.nh[s.ityp[a]] > s.nh[s.ityp[b]]; });
+    return order;
+}
 
 static PadDims pad_dims(const std::vector<HostSystemState>& systems) {
     PadDims p;
@@ -633,9 +649,22 @@ static PadDims pad_dims(const std::vector<HostSystemState>& systems) {
         p.ngms = std::max(p.ngms, s.ngms);
         p.npwx = std::max(p.npwx, s.npwx);
         p.nks = std::max(p.nks, s.nks);
+        p.nbnd = std::max(p.nbnd, s.nbnd);
+        p.nsp = std::max(p.nsp, s.nsp);
+        p.nhm = std::max(p.nhm, s.nhm);
         p.hetero |= s.ngm != r.ngm || s.ngms != r.ngms || s.npwx != r.npwx || s.nks != r.nks
                  || s.alat != r.alat || memcmp(s.at, r.at, sizeof(r.at)) != 0;
+        p.bands |= s.nbnd != r.nbnd;
+        p.atoms |= s.ityp != r.ityp || s.nh != r.nh || s.nhm != r.nhm;
     }
+    if (p.atoms) {
+        for (const auto& s : systems) {
+            const std::vector<int> order = atom_slot_order(s);
+            if (order.size() > p.nh.size()) p.nh.resize(order.size(), 0);
+            for (size_t i = 0; i < order.size(); ++i) p.nh[i] = std::max(p.nh[i], s.nh[s.ityp[order[i]]]);
+        }
+    }
+    p.hetero |= p.bands || p.atoms;
     return p;
 }
 
@@ -651,7 +680,12 @@ static void restride(std::vector<T>& v, size_t outer, size_t old_n, size_t new_n
 
 // Pad one system to the bucket strides. Padded G-vectors carry g_idx3d = -1 (kernels skip them) and
 // gg = 1 (never a divide by zero); padded k-points carry ngk = 0 and are never scheduled.
-// s.nks keeps the true k-count.
+// s.nks keeps the true k-count and s.nbnd_deck the true band count.
+//
+// Extra bands start as damped random plane waves, hold no charge and are never tested for convergence:
+// they only widen the Davidson basis. Atoms move to the bucket's common layout of atom slots, each slot
+// its own "species" with the largest projector count any system has there; missing projectors and
+// missing atoms are zero columns of vkb with a zero D matrix, so they add nothing to H.
 static void pad_system(HostSystemState& s, const PadDims& p) {
     const double2 z = make_double2(0.0, 0.0);
     const size_t nks = s.nks, npwx = s.npwx, ngm = s.ngm, nsym = s.nsym;
@@ -683,6 +717,60 @@ static void pad_system(HostSystemState& s, const PadDims& p) {
     restride(s.xk, 1, nks, p.nks, 3, 0.0);
 
     s.ngm = p.ngm; s.ngms = p.ngms; s.npwx = p.npwx;
+
+    if (p.bands && !s.evc.empty()) {
+        restride(s.evc, p.nks, s.nbnd, p.nbnd, (size_t)s.npol * p.npwx, z);
+        std::mt19937_64 rng(0x5eedULL + s.nbnd);
+        std::uniform_real_distribution<double> uni(-0.5, 0.5);
+        for (int k = 0; k < s.nks; ++k) {
+            const double* g2 = s.g2kin.data() + (size_t)k * p.npwx;
+            for (int col = s.nbnd * s.npol; col < p.nbnd * s.npol; ++col) {
+                double2* psi = s.evc.data() + ((size_t)k * p.nbnd * s.npol + col) * p.npwx;
+                for (int ig = 0; ig < s.ngk[k]; ++ig) {
+                    const double damp = 1.0 / (1.0 + g2[ig]);
+                    psi[ig] = make_double2(uni(rng) * damp, uni(rng) * damp);
+                }
+            }
+        }
+        s.nbnd = p.nbnd;
+    }
+
+    if (p.atoms) {
+        const int nat = s.nat, nat_p = (int)p.nh.size(), nhm = s.nhm;
+        const std::vector<int> order = atom_slot_order(s);
+        std::vector<double> tau((size_t)nat_p * 3, 0.0);
+        s.vkb_species.assign(nat_p, -1);
+        for (int i = 0; i < nat; ++i) {
+            std::copy_n(s.tau.begin() + 3 * order[i], 3, tau.begin() + 3 * i);
+            s.vkb_species[i] = s.ityp[order[i]];
+        }
+        s.tau.swap(tau);
+
+        // D matrices [component, atom, nhm, nhm] follow their atom to its slot
+        auto relayout = [&](auto& d, int n_comp) {
+            std::remove_reference_t<decltype(d)> out((size_t)n_comp * nat_p * p.nhm * p.nhm);
+            for (int c = 0; c < n_comp; ++c)
+                for (int i = 0; i < nat; ++i)
+                    for (int jh = 0; jh < nhm; ++jh)
+                        std::copy_n(d.begin() + (((size_t)c * nat + order[i]) * nhm + jh) * nhm, nhm,
+                                    out.begin() + (((size_t)c * nat_p + i) * p.nhm + jh) * p.nhm);
+            d.swap(out);
+        };
+        if (s.noncolin) relayout(s.deeq_nc, 4);
+        else relayout(s.deeq, s.nspin);
+
+        restride(s.vkb_sp, (size_t)p.nks * s.nsp, nhm, p.nhm, p.npwx, z);
+        restride(s.vkb_sp, p.nks, s.nsp, p.nsp, (size_t)p.nhm * p.npwx, z);
+        if (s.vkb_sp.empty()) s.vkb_sp.assign((size_t)p.nks * p.nsp * p.nhm * p.npwx, z);
+
+        s.nat = nat_p; s.nsp = p.nsp; s.nhm = p.nhm;
+        s.nh = p.nh;
+        s.ityp.resize(nat_p);
+        std::iota(s.ityp.begin(), s.ityp.end(), 0);
+        s.ofsbeta.assign(nat_p, 0);
+        std::partial_sum(p.nh.begin(), p.nh.end() - 1, s.ofsbeta.begin() + 1);
+        s.nkb = std::accumulate(p.nh.begin(), p.nh.end(), 0);
+    }
 }
 
 // ============================================================================
@@ -728,7 +816,8 @@ __global__ void k_batched_build_vkb(
     const int* __restrict__ ofs_all,       // [nat]
     const double2* __restrict__ vkb_sp_all,// [(shared?1:B) * nks * nsp * nhm * npwx]
     int shared_vkb_sp,
-    double2* __restrict__ vkb_out          // [C * nkb * npwx] (col-major per c: (npwx, nkb))
+    double2* __restrict__ vkb_out,         // [C * nkb * npwx] (col-major per c: (npwx, nkb))
+    const int* __restrict__ vkb_species_all = nullptr // [B * nat] vkb_sp row per atom slot (-1: none), or nullptr: its type
 ) {
     long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     long long total = (long long)C * nat * npwx;
@@ -746,10 +835,11 @@ __global__ void k_batched_build_vkb(
     int nt = ityp_all[na];
     int nh_a = nh_all[nt];
     int ofs = ofs_all[na];
+    if (vkb_species_all) nt = vkb_species_all[(long long)b * nat + na];
 
     double2* dst_base = vkb_out + ((long long)c * nkb + ofs) * npwx;
 
-    if (ig_loc >= npw) {
+    if (ig_loc >= npw || nt < 0) {
         for (int ih = 0; ih < nh_a; ++ih) {
             dst_base[(long long)ih * npwx + ig_loc] = make_double2(0.0, 0.0);
         }
@@ -1855,7 +1945,8 @@ __global__ void k_batched_dav_residual_precond_compact(
     double2* __restrict__ w_out,           // [C * nbnd * kdim]
     int* __restrict__ unconv_per_c,        // [C] (zeroed before)
     int* __restrict__ unconv_cols_c,       // [C * nbnd]: packed list of unconverged ib per c
-    int* __restrict__ conv_mask_c = nullptr // [C * nbnd]: optional sticky conv flag (1=converged, 0=unconv)
+    int* __restrict__ conv_mask_c = nullptr, // [C * nbnd]: optional sticky conv flag (1=converged, 0=unconv)
+    const int* __restrict__ nbnd_b = nullptr // [B] bands of each slot's deck (the rest are padding), or nullptr: all
 ) {
     int idx_cb = blockIdx.x;
     if (idx_cb >= C * nbnd) return;
@@ -1871,8 +1962,8 @@ __global__ void k_batched_dav_residual_precond_compact(
     // ethr bounds the eigenvalue error, about |residual|^2 / (distance to the other states)
     double thr = DAV_RESIDUAL_FACTOR * ethr;
     // Bands without charge: loose threshold, and as in QE a settled eigenvalue is enough
-    bool settled = false;
-    if (ib >= nocc_b[b]) {
+    bool settled = nbnd_b && ib >= nbnd_b[b];
+    if (ib >= nocc_b[b] && !settled) {
         settled = ew_prev_c && fabs(e_val - ew_prev_c[(long long)c * nbnd + ib]) < fmax(5.0 * ethr, 1.0e-5);
         thr = fmax(100.0 * ethr, 1.0e-5);
     }
@@ -2202,7 +2293,8 @@ __global__ void k_batched_dav_check_ew_conv(
     const double* __restrict__ ew_c,       // [C * nbase]
     const double* __restrict__ ew_prev_c,  // [C * nbnd]
     int* __restrict__ unconv_per_c,        // [C]
-    int* __restrict__ unconv_cols_c        // [C * nbnd]
+    int* __restrict__ unconv_cols_c,       // [C * nbnd]
+    const int* __restrict__ nbnd_b = nullptr // [B] bands of each slot's deck (the rest are padding), or nullptr: all
 ) {
     int c = blockIdx.x * blockDim.x + threadIdx.x;
     if (c >= C) return;
@@ -2214,7 +2306,8 @@ __global__ void k_batched_dav_check_ew_conv(
     const double* ewp = ew_prev_c + (long long)c * nbnd;
     int* ucols = unconv_cols_c + (long long)c * nbnd;
     int cnt = 0;
-    for (int ib = 0; ib < nbnd; ++ib) {
+    int n_tested = nbnd_b ? nbnd_b[b] : nbnd;
+    for (int ib = 0; ib < n_tested; ++ib) {
         double thr = (ib < nocc) ? ethr : empty_ethr;
         double thr_eff = fmax(thr, 1.0e-13 * fmax(1.0, fabs(ew[ib])));
         if (fabs(ew[ib] - ewp[ib]) >= thr_eff) {
@@ -4147,14 +4240,14 @@ static double host_w2gauss(double x, int n) {
 // Fermi energy by QE's efermig: bisection with Gaussian broadening, then for Methfessel-Paxton and
 // cold smearing (whose electron count is not monotonic) a Newton search for the nearest root, which
 // QE accepts within 1e-2 electrons, and failing that a bisection with the smearing itself.
-static double efermig_qe(int nks, int nbnd, int ngauss, double degauss, double nelec, const double* wk, const double* et) {
+static double efermig_qe(int nks, int nbnd, int ld, int ngauss, double degauss, double nelec, const double* wk, const double* et) {
     const double eps = 1.0e-10, eps_cold_mp = 1.0e-2;
     const int maxiter = 300;
     auto sum_k = [&](double ef, int ng, double (*fn)(double, int)) {
         double s = 0.0;
         for (int k = 0; k < nks; ++k) {
             double s1 = 0.0;
-            for (int ib = 0; ib < nbnd; ++ib) s1 += fn((ef - et[k * nbnd + ib]) / degauss, ng);
+            for (int ib = 0; ib < nbnd; ++ib) s1 += fn((ef - et[k * ld + ib]) / degauss, ng);
             s += wk[k] * s1;
         }
         return s;
@@ -4162,8 +4255,8 @@ static double efermig_qe(int nks, int nbnd, int ngauss, double degauss, double n
     double elw0 = 1.0e8, eup0 = -1.0e8;
     for (int k = 0; k < nks; ++k) {
         for (int ib = 0; ib < nbnd; ++ib) {
-            elw0 = std::min(elw0, et[k * nbnd + ib]);
-            eup0 = std::max(eup0, et[k * nbnd + ib]);
+            elw0 = std::min(elw0, et[k * ld + ib]);
+            eup0 = std::max(eup0, et[k * ld + ib]);
         }
     }
     elw0 -= 10.0 * degauss;
@@ -4198,10 +4291,10 @@ static double efermig_qe(int nks, int nbnd, int ngauss, double degauss, double n
     return (fabs(excess(ef)) < eps_cold_mp) ? ef : bisect(ngauss);
 }
 
-// Compute weights, ef, demet, eband for system b. Returns the relative error of the electron count:
+// Compute weights, ef, demet, eband for system b from its first nbnd bands (et and wg have ld columns). Returns the relative error of the electron count:
 // efermig accepts a Methfessel-Paxton or cold-smearing Fermi level within 1e-2 electrons
 static double compute_weights_one(
-    int nks, int nbnd, int lgauss, int ngauss, double degauss, double nelec,
+    int nks, int nbnd, int ld, int lgauss, int ngauss, double degauss, double nelec,
     const double* wk, const double* et, double* wg,
     double& ef_out, double& demet_out, double& eband_out
 ) {
@@ -4219,26 +4312,26 @@ static double compute_weights_one(
         for (int k = 0; k < nks; ++k) {
             for (int ib = 0; ib < nbnd; ++ib) {
                 double w = (ib < nocc) ? wk[k] : 0.0;
-                wg[k * nbnd + ib] = w;
-                eband_out += w * et[k * nbnd + ib];
-                if (w > 0.0 && et[k * nbnd + ib] > ef_max) ef_max = et[k * nbnd + ib];
+                wg[k * ld + ib] = w;
+                eband_out += w * et[k * ld + ib];
+                if (w > 0.0 && et[k * ld + ib] > ef_max) ef_max = et[k * ld + ib];
             }
         }
         ef_out = ef_max;
         return 0.0;
     }
 
-    double ef = efermig_qe(nks, nbnd, ngauss, degauss, nelec, wk, et);
+    double ef = efermig_qe(nks, nbnd, ld, ngauss, degauss, nelec, wk, et);
     ef_out = ef;
     double charge = 0.0;
     for (int k = 0; k < nks; ++k) {
         double w = wk[k];
         for (int ib = 0; ib < nbnd; ++ib) {
-            double x = (ef - et[k * nbnd + ib]) / degauss;
+            double x = (ef - et[k * ld + ib]) / degauss;
             double occ = w * host_wgauss(x, ngauss);
-            wg[k * nbnd + ib] = occ;
+            wg[k * ld + ib] = occ;
             charge += occ;
-            eband_out += occ * et[k * nbnd + ib];
+            eband_out += occ * et[k * ld + ib];
             demet_out += w * degauss * host_w1gauss(x, ngauss);
         }
     }
@@ -4438,6 +4531,14 @@ constexpr int RESULT_CHARGE_WARNING = 2;  // converged with the electron count o
 constexpr int RESULT_CHARGE_WRONG = -1;   // electron count off by QE's error level ("charge is wrong")
 constexpr double CHARGE_WARNING = 1.0e-7, CHARGE_WRONG = 1.0e-3;  // relative, as in electrons.f90
 
+static void pmark_into(bool on, double& acc, std::chrono::steady_clock::time_point& tp) {
+    if (!on) return;
+    cudaDeviceSynchronize();
+    auto now = std::chrono::steady_clock::now();
+    acc += std::chrono::duration<double>(now - tp).count();
+    tp = now;
+}
+
 struct ResultRecord {
     int converged = 0;
     int scf_iters = 0;
@@ -4474,6 +4575,7 @@ struct GpuBuf {
 
 struct BatchedGPUEngine {
     int gpu_id = 0;
+    size_t dav_budget_cap = 0;  // bytes the Davidson workspace may take; 0 sizes it from free memory
     cublasHandle_t cublas = nullptr;
     cusolverDnHandle_t cusolver = nullptr;
     syevjInfo_t syevj_params = nullptr;
@@ -4530,7 +4632,7 @@ struct BatchedGPUEngine {
     GpuBuf d_vhxc_in, d_vhxc_out, d_veff_in, d_vrs_in, d_veff_g;
     GpuBuf d_deeq_nc, d_deeq, d_tau, d_g, d_gg, d_g_idx3d, d_g_idx3d_s, d_igk, d_igk_idx3d, d_g2kin, d_xk;
     GpuBuf d_ngk, d_isk, d_ityp, d_nh, d_ofs, d_wg, d_omega, d_tpiba, d_tpiba2, d_ethr, d_active;
-    GpuBuf d_lsign, d_ux, d_nocc;
+    GpuBuf d_lsign, d_ux, d_nocc, d_nbnd_b, d_vkb_species;
     GpuBuf d_sym_nsym, d_sym_irot, d_sym_phase, d_sym_mag, d_sym_trev_inv;
     // USPP persistent buffers
     GpuBuf d_tvanp, d_dvan, d_qq_nt, d_qq_so, d_qgm0, d_becsum;
@@ -4560,8 +4662,12 @@ struct BatchedGPUEngine {
 
     explicit BatchedGPUEngine(int gid) : gpu_id(gid) {
         CUDA_CHECK_VOID(cudaSetDevice(gpu_id));
+        // The library is built with per-thread default streams, so engines on different threads share
+        // the GPU without waiting on each other; library handles need the stream set explicitly
         CUBLAS_CHECK_VOID(cublasCreate(&cublas));
+        CUBLAS_CHECK_VOID(cublasSetStream(cublas, cudaStreamPerThread));
         CUSOLVER_CHECK_VOID(cusolverDnCreate(&cusolver));
+        CUSOLVER_CHECK_VOID(cusolverDnSetStream(cusolver, cudaStreamPerThread));
         CUSOLVER_CHECK_VOID(cusolverDnCreateSyevjInfo(&syevj_params));
         CUSOLVER_CHECK_VOID(cusolverDnXsyevjSetTolerance(syevj_params, 1.0e-14));
         CUSOLVER_CHECK_VOID(cusolverDnXsyevjSetMaxSweeps(syevj_params, 40));
@@ -4608,11 +4714,13 @@ struct BatchedGPUEngine {
         int dist = nr1 * nr2 * nr3;
         cufftType ctype = use_fp32 ? CUFFT_C2C : CUFFT_Z2Z;
         CUFFT_CHECK_VOID(cufftPlanMany(&plan, 3, n, nullptr, 1, dist, nullptr, 1, dist, ctype, batch));
+        CUFFT_CHECK_VOID(cufftSetStream(plan, cudaStreamPerThread));
         fft_plans[key] = plan;
         return plan;
     }
 
     cufftHandle get_plan1d_z(int nr3, int batch, int use_fp32, cudaStream_t stream = 0) {
+        if (!stream) stream = cudaStreamPerThread;
         PlanKey key{1, 0, nr3, batch, use_fp32};
         auto it = fft_plans_1z.find(key);
         if (it != fft_plans_1z.end()) {
@@ -4639,6 +4747,7 @@ struct BatchedGPUEngine {
     }
 
     cufftHandle get_plan2d_xy(int nr1, int nr2, int batch, int use_fp32, cudaStream_t stream = 0) {
+        if (!stream) stream = cudaStreamPerThread;
         PlanKey key{nr1, nr2, 2, batch, use_fp32};
         auto it = fft_plans_2xy.find(key);
         if (it != fft_plans_2xy.end()) {
@@ -6307,6 +6416,7 @@ struct BatchedGPUEngine {
         if (N_total <= 0) return 0;
         CUDA_CHECK(cudaSetDevice(gpu_id));
         results.assign(N_total, ResultRecord{});
+        auto tp_phase = std::chrono::steady_clock::now();
 
         // Perturbed systems leave their per-shell tables and symmetry operations on the template
         auto tables_of = [&](const HostSystemState& s) { return s.igtongl.empty() ? tmpl_evc_ref : &s; };
@@ -6333,6 +6443,10 @@ struct BatchedGPUEngine {
         if (hetero) {
             if (systems[0].is_hybrid) {
                 fprintf(stderr, "[vyv_batch] Hybrid EXX requires one shared lattice per batch\n");
+                return -3;
+            }
+            if (pad.atoms && (systems[0].okvan || want_forces)) {
+                fprintf(stderr, "[vyv_batch] A batch of different structures needs norm-conserving pseudopotentials and cannot return forces\n");
                 return -3;
             }
             shared_template_mode = false;
@@ -6372,10 +6486,10 @@ struct BatchedGPUEngine {
         int* g_idx3d_d = (int*)d_g_idx3d.ensure((size_t)g_slots * ngm * sizeof(int));
         int* g_idx3d_s_d = (int*)d_g_idx3d_s.ensure((size_t)g_slots * ngms * sizeof(int));
         int* ityp_d = (int*)d_ityp.ensure((size_t)nat * sizeof(int));
-        int* nh_d = (int*)d_nh.ensure((size_t)nsp * sizeof(int));
+        int* nh_d = (int*)d_nh.ensure(ref.nh.size() * sizeof(int));
         int* ofs_d = (int*)d_ofs.ensure((size_t)nat * sizeof(int));
         CUDA_CHECK(cudaMemcpy(ityp_d, ref.ityp.data(), (size_t)nat * sizeof(int), cudaMemcpyHostToDevice));
-        CUDA_CHECK(cudaMemcpy(nh_d, ref.nh.data(), (size_t)nsp * sizeof(int), cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(nh_d, ref.nh.data(), ref.nh.size() * sizeof(int), cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpy(ofs_d, ref.ofsbeta.data(), (size_t)nat * sizeof(int), cudaMemcpyHostToDevice));
 
         // Optional USPP static species tables
@@ -6566,6 +6680,8 @@ struct BatchedGPUEngine {
         int* lsign_d = (int*)d_lsign.ensure((size_t)B * sizeof(int));
         double* ux_d = (double*)d_ux.ensure((size_t)B * 3 * sizeof(double));
         int* nocc_d = (int*)d_nocc.ensure((size_t)B * sizeof(int));
+        int* nbnd_b_d = (int*)d_nbnd_b.ensure((size_t)B * sizeof(int));
+        int* vkb_species_d = pad.atoms ? (int*)d_vkb_species.ensure((size_t)B * nat * sizeof(int)) : nullptr;
 
         // Symmetry tables per slot
         int* nsym_d = (int*)d_sym_nsym.ensure((size_t)B * sizeof(int));
@@ -6614,6 +6730,7 @@ struct BatchedGPUEngine {
         std::vector<int> slot_lsign(B, 0);
         std::vector<double> slot_ux(B * 3, 0.0);
         std::vector<int> slot_nocc(B, nbnd);
+        std::vector<int> slot_nbnd(B, nbnd);  // bands of the slot's deck; the rest of nbnd is padding
         std::vector<int> slot_exx_started(B, 0);
         std::vector<int> slot_exx_iter(B, 0);
         std::vector<int> slot_tot_iter(B, 0);
@@ -6663,7 +6780,8 @@ struct BatchedGPUEngine {
             slot_ux[3 * b + 1] = s.ux[1];
             slot_ux[3 * b + 2] = s.ux[2];
             double occ_per = (s.nspin == 1) ? 2.0 : 1.0;
-            slot_nocc[b] = is_hybrid ? nbnd : std::min(nbnd, (int)ceil(s.nelec / occ_per) + 2);
+            slot_nbnd[b] = s.nbnd_deck;
+            slot_nocc[b] = is_hybrid ? nbnd : std::min(s.nbnd_deck, (int)ceil(s.nelec / occ_per) + 2);
             slot_t0[b] = std::chrono::steady_clock::now();
             // Weights of padded k-points must stay zero (the previous occupant may have had more)
             std::fill_n(wg_all_h.begin() + (size_t)b * nks * nbnd, (size_t)nks * nbnd, 0.0);
@@ -6688,6 +6806,10 @@ struct BatchedGPUEngine {
                                        (size_t)nspin * ngm * sizeof(double2), cudaMemcpyHostToDevice));
             CUDA_CHECK_VOID(cudaMemcpy(tau_d + (size_t)b * nat * 3, s.tau.data(),
                                        (size_t)nat * 3 * sizeof(double), cudaMemcpyHostToDevice));
+            if (vkb_species_d) {
+                CUDA_CHECK_VOID(cudaMemcpy(vkb_species_d + (size_t)b * nat, s.vkb_species.data(),
+                                           (size_t)nat * sizeof(int), cudaMemcpyHostToDevice));
+            }
             CUDA_CHECK_VOID(cudaMemcpy(ngk_d + (size_t)b * nks, s.ngk.data(),
                                        (size_t)nks * sizeof(int), cudaMemcpyHostToDevice));
             CUDA_CHECK_VOID(cudaMemcpy(isk_d + (size_t)b * nks, s.isk.data(),
@@ -6747,6 +6869,7 @@ struct BatchedGPUEngine {
             CUDA_CHECK_VOID(cudaMemcpy(lsign_d, slot_lsign.data(), (size_t)B * sizeof(int), cudaMemcpyHostToDevice));
             CUDA_CHECK_VOID(cudaMemcpy(ux_d, slot_ux.data(), (size_t)B * 3 * sizeof(double), cudaMemcpyHostToDevice));
             CUDA_CHECK_VOID(cudaMemcpy(nocc_d, slot_nocc.data(), (size_t)B * sizeof(int), cudaMemcpyHostToDevice));
+            CUDA_CHECK_VOID(cudaMemcpy(nbnd_b_d, slot_nbnd.data(), (size_t)B * sizeof(int), cudaMemcpyHostToDevice));
             if (is_hybrid) {
                 CUDA_CHECK_VOID(cudaMemcpy(exx_started_d, slot_exx_started.data(), (size_t)B * sizeof(int), cudaMemcpyHostToDevice));
             }
@@ -6795,6 +6918,7 @@ struct BatchedGPUEngine {
             (size_t)(0.55 * (double)(free_mem + reuse_dav)),
             (size_t)(0.60 * (double)total_mem));
         dav_budget = std::max(dav_budget, (size_t)(8ULL * 1024ULL * 1024ULL * 1024ULL));
+        if (dav_budget_cap) dav_budget = std::min(dav_budget, dav_budget_cap);
 
         auto per_c_for = [&](int nvx) -> size_t {
             size_t n_arr = okvan ? 3ULL : 2ULL;
@@ -6834,6 +6958,9 @@ struct BatchedGPUEngine {
         double prof_t[12] = {};
         double prof_vloc_s = 0.0, prof_vnl_s = 0.0;
         int prof_loew_cnt = 0, prof_gv_cnt = 0;
+        double phase_t[8] = {};
+        auto phase = [&](int idx) { pmark_into(do_prof, phase_t[idx], tp_phase); };
+        phase(0);
         auto pmark = [&](int idx, std::chrono::steady_clock::time_point& tp) {
             if (!do_prof) return;
             cudaDeviceSynchronize();
@@ -6862,6 +6989,7 @@ struct BatchedGPUEngine {
 
             sync_slot_meta();
 
+            phase(7);
             // ----------------------------------------------------------------
             // STEP A: Batched Growing-Subspace Orthonormal Davidson across ALL active (b, k)
             // ----------------------------------------------------------------
@@ -6906,7 +7034,7 @@ struct BatchedGPUEngine {
                     k_batched_build_vkb<<<(int)((tot + 255) / 256), 256>>>(
                         C, npwx, nkb, nhm, nat, nsp, chunk_b_d, chunk_k_d, ngk_d, nks,
                         igk_d, shared_k, g_d, ngm, hetero ? 0 : 1, xk_d, tau_d, ityp_d, nh_d, ofs_d,
-                        vkb_sp_d, shared_k, vkb_c_d);
+                        vkb_sp_d, shared_k, vkb_c_d, vkb_species_d);
                 }
                 // Build H_diag[C] (and S_diag[C] for USPP)
                 {
@@ -7057,11 +7185,11 @@ struct BatchedGPUEngine {
                             C_act, nbnd, npwx, npol, nvecx, chunk_b_d, chunk_k_d, ngk_d, nks,
                             ethr_d, nocc_d, ew_d, cur_ew_stride, nullptr, hdiag_d, sdiag_d,
                             okvan ? spsi_d : psi_d, hpsi_d,
-                            w_dir_d, unconv_per_c_d, conv_d);
+                            w_dir_d, unconv_per_c_d, conv_d, nullptr, nbnd_b_d);
                     } else {
                         k_batched_dav_check_ew_conv<<<(C_act + 255) / 256, 256>>>(
                             C_act, nbnd, nbase, chunk_b_d, ethr_d, nocc_d,
-                            ew_d, ew_prev_d, unconv_per_c_d, conv_d);
+                            ew_d, ew_prev_d, unconv_per_c_d, conv_d, nbnd_b_d);
                     }
 
                     std::vector<int> uc_h(C_act);
@@ -7300,6 +7428,7 @@ struct BatchedGPUEngine {
                 pmark(9, tp);
             }
 
+            phase(2);
             // ----------------------------------------------------------------
             // STEP B: Batched Weights & Fermi Energy across B
             // ----------------------------------------------------------------
@@ -7307,20 +7436,21 @@ struct BatchedGPUEngine {
                 if (!slot_active[b]) continue;
                 const auto& s = systems[slot_sys[b]];
                 slot_charge_err[b] = compute_weights_one(
-                    s.nks, nbnd, s.lgauss, s.ngauss, s.degauss, s.nelec,
+                    s.nks, slot_nbnd[b], nbnd, s.lgauss, s.ngauss, s.degauss, s.nelec,
                     s.wk.data(),
                     et_all_h.data() + (size_t)b * nks * nbnd,
                     wg_all_h.data() + (size_t)b * nks * nbnd,
                     ef_h[b], demet_h[b], eband_h[b]);
                 // Every band that holds charge is converged to the full threshold (QE: above 1% of the k weight)
                 for (int k = 0; k < s.nks; ++k) {
-                    for (int ib = slot_nocc[b]; ib < nbnd; ++ib) {
+                    for (int ib = slot_nocc[b]; ib < slot_nbnd[b]; ++ib) {
                         if (fabs(wg_all_h[((size_t)b * nks + k) * nbnd + ib]) >= 0.01 * s.wk[k]) slot_nocc[b] = ib + 1;
                     }
                 }
             }
             CUDA_CHECK(cudaMemcpy(wg_d, wg_all_h.data(), (size_t)B * nks * nbnd * sizeof(double), cudaMemcpyHostToDevice));
 
+            phase(3);
             // ----------------------------------------------------------------
             // STEP C: Batched sum_band -> rho_out_rs[B, nspin, nnr_s] (+ USPP becsum!)
             // ----------------------------------------------------------------
@@ -7495,6 +7625,7 @@ struct BatchedGPUEngine {
                 }
             }
 
+            phase(4);
             // ----------------------------------------------------------------
             // STEP D: Batched FFT rho_out_rs -> rho_out_g (+ addusdens_g) + sym_rho + dense IFFT
             // ----------------------------------------------------------------
@@ -7539,6 +7670,7 @@ struct BatchedGPUEngine {
                 }
             }
 
+            phase(5);
             // ----------------------------------------------------------------
             // STEP E: Batched v_of_rho(rho_out) & Total Energy E_tot[B]
             // ----------------------------------------------------------------
@@ -7558,6 +7690,7 @@ struct BatchedGPUEngine {
                     deband_d, descf_d, mag_out_d);
             }
 
+            phase(6);
             // ----------------------------------------------------------------
             // STEP F: Batched dr2[B] & Kerker-Preconditioned Broyden Mixing
             // ----------------------------------------------------------------
@@ -7851,7 +7984,12 @@ struct BatchedGPUEngine {
         }
 
         CUDA_CHECK(cudaDeviceSynchronize());
+        phase(7);
         if (do_prof) {
+            const char* phases[8] = {"setup", "", "davidson", "weights", "sum_band", "rho", "v_of_rho", "mix+swap"};
+            fprintf(stderr, "[PHASE]");
+            for (int i = 0; i < 8; ++i) if (i != 1) fprintf(stderr, " %s=%.2fs", phases[i], phase_t[i]);
+            fprintf(stderr, "\n");
             const char* names[10] = {"setup+vkb","step0_Hpsi","step0_RR","conv+evict","resid+refr","ortho","dav_Hpsi","Hc_strip","zheev","store"};
             double tot = 0; for (int i = 0; i < 10; ++i) tot += prof_t[i];
             fprintf(stderr, "[PROF] total_A=%.2fs (vloc=%.2fs vnl=%.2fs gv=%d loew=%d)", tot, prof_vloc_s, prof_vnl_s, prof_gv_cnt, prof_loew_cnt);
@@ -7887,7 +8025,7 @@ struct BatchedGPUEngine {
             dst.nat = tmpl.nat; dst.nsp = tmpl.nsp; dst.nspin = tmpl.nspin; dst.npol = tmpl.npol;
             dst.domag = tmpl.domag; dst.noncolin = tmpl.noncolin; dst.lspinorb = tmpl.lspinorb;
             dst.okvan = tmpl.okvan; dst.gamma_only = tmpl.gamma_only; dst.doublegrid = tmpl.doublegrid;
-            dst.nks = tmpl.nks; dst.npwx = tmpl.npwx; dst.nbnd = tmpl.nbnd; dst.nkb = tmpl.nkb; dst.nhm = tmpl.nhm;
+            dst.nks = tmpl.nks; dst.npwx = tmpl.npwx; dst.nbnd = dst.nbnd_deck = tmpl.nbnd; dst.nkb = tmpl.nkb; dst.nhm = tmpl.nhm;
             dst.lgauss = tmpl.lgauss; dst.ngauss = tmpl.ngauss; dst.niter = tmpl.niter; dst.nmix = tmpl.nmix;
             dst.nsym = tmpl.nsym; dst.iexch = tmpl.iexch; dst.icorr = tmpl.icorr;
             dst.igcx = tmpl.igcx; dst.igcc = tmpl.igcc; dst.is_hybrid = tmpl.is_hybrid;
@@ -8078,6 +8216,11 @@ void vyvanse_batch_destroy(void* handle) {
     delete static_cast<vyv_batch::BatchedGPUEngine*>(handle);
 }
 
+// Cap the Davidson workspace of an engine that shares its GPU with other engines (0: no cap)
+void vyvanse_batch_set_davidson_budget(void* handle, long long bytes) {
+    static_cast<vyv_batch::BatchedGPUEngine*>(handle)->dav_budget_cap = (size_t)std::max(bytes, 0LL);
+}
+
 // Run N_total VYV1 binary state files on 1 GPU with true batch width B and InFlight hot-swapping
 int vyvanse_batch_run_files(
     void* handle,
@@ -8100,11 +8243,14 @@ int vyvanse_batch_run_files(
     auto* eng = static_cast<vyv_batch::BatchedGPUEngine*>(handle);
     if (!eng || N_total <= 0) return -1;
 
+    const bool do_prof = getenv("VYV_PROFILE") != nullptr && atoi(getenv("VYV_PROFILE")) != 0;
+    const auto t_load = std::chrono::steady_clock::now();
     std::vector<vyv_batch::HostSystemState> systems(N_total);
     std::vector<char> loaded(N_total, 0);
     vyv_batch::parallel_for(N_total, [&](int i) {
         loaded[i] = vyv_batch::load_vyv1_file(vyv_paths[i], systems[i]);
     });
+    if (do_prof) fprintf(stderr, "[PHASE] load=%.2fs\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t_load).count());
     for (int i = 0; i < N_total; ++i) {
         if (!loaded[i]) {
             throw std::runtime_error(std::string("cannot read VYV1 state file ") + vyv_paths[i]);

@@ -71,6 +71,7 @@ The norm-conserving fully relativistic (`FR`) pseudopotentials bundled in `pseud
 - D. R. Hamann, "Optimized norm-conserving Vanderbilt pseudopotentials," *Phys. Rev. B* **88**, 085117 (2013) (ONCVPSP, GPL).
 - M. J. van Setten *et al.*, "The PseudoDojo: Training and grading a 85 element optimized norm-conserving pseudopotential table," *Comput. Phys. Commun.* **226**, 39–54 (2018) (PseudoDojo, GPL / CC-BY-4.0).
 - `Sm.upf`, `Nd.upf`, and `Co_from_psml.upf` were converted from PseudoDojo `.psml` files into UPF v2 format using `scripts/psml_to_upf.py`.
+- `scripts/fetch_pseudodojo.sh` downloads the unmodified PseudoDojo v0.4 scalar-relativistic PBE "standard" table (72 elements) plus the 3+ f-in-core table for Ce–Yb (13 elements) from <http://www.pseudo-dojo.org> (CC-BY-4.0) into `pseudos/pseudodojo_nc_sr_pbe_standard_04/`; the files are not kept in this repository. `cutoffs.json` there lists the tables' "normal" cutoff hints. `scripts/benchmark_mp20.py` uses this set.
 
 ---
 

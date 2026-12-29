@@ -31,3 +31,6 @@ __pycache__/
 
 # Downloaded datasets
 evals/mp20/
+
+# Downloaded pseudopotentials (scripts/fetch_pseudodojo.sh)
+pseudos/pseudodojo_nc_sr_pbe_standard_04/*.upf

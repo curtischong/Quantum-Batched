@@ -49,6 +49,7 @@ from vyvanse_sim.types import DFTSystem
 
 QE_PSEUDO = Path("/opt/qe-vyvanse/pseudo")
 VYV_PSEUDO = REPO_ROOT / "pseudos"
+DOJO_PSEUDO = VYV_PSEUDO / "pseudodojo_nc_sr_pbe_standard_04"
 
 
 def _make_si_nc_template(k_mesh: tuple[int, int, int] = (3, 3, 3)) -> DFTSystem:
@@ -196,7 +197,7 @@ def _make_header() -> VYV1Header:
         alat=10.26, omega=270.0, nelec=8.0, conv_thr=1e-10,
         ecutwfc=40.0, ecutrho=160.0,
         at=(-0.5, 0.0, 0.5, 0.0, 0.5, 0.5, -0.5, 0.5, 0.0),
-        ityp=(0, 0),
+        ityp=(0, 0), nh=(8,),
     )
 
 
@@ -222,15 +223,24 @@ def test_header_bucket_key_and_auto_batch_width() -> None:
     assert "icorr=1" in replace(hdr, icorr=1, igcx=0, igcc=0).unsupported_reason
     assert replace(hdr, is_hybrid=1, iexch=5, icorr=0, igcx=0, igcc=0).is_supported
     # Hybrids share a bucket only when their whole EXX setup matches
-    assert replace(hdr_hse, exx_digest="a").bucket_key != replace(hdr_hse, exx_digest="b").bucket_key
+    assert replace(hdr_hse, exx_digest="a").bucket_key() != replace(hdr_hse, exx_digest="b").bucket_key()
 
     # Strained cells share a bucket (padded to the largest extents) unless they are hybrid
     strain = {"alat": 10.4, "ngm": 4700, "npwx": 365, "nks": 8, "nsym": 48}
     hdr_strained = replace(hdr, **strain)
-    assert hdr_strained.bucket_key == hdr.bucket_key
-    assert replace(hdr_hse, **strain).bucket_key != hdr_hse.bucket_key
+    assert hdr_strained.bucket_key() == hdr.bucket_key()
+    assert replace(hdr_hse, **strain).bucket_key() != hdr_hse.bucket_key()
     pad = padded_header([hdr, hdr_strained])
     assert (pad.ngm, pad.npwx, pad.nks, pad.nsym) == (4700, 365, 27, 48)
+
+    # Norm-conserving systems of other atoms and band counts share a bucket too, padded to a common
+    # layout of atom slots; ultrasoft, hybrid and force runs keep one structure per bucket
+    other = replace(hdr, nat=3, nsp=2, ityp=(0, 1, 1), nh=(4, 13), nbnd=12, nkb=30, nhm=13)
+    assert other.bucket_key() == hdr.bucket_key()
+    assert other.bucket_key(same_structure=True) != hdr.bucket_key(same_structure=True)
+    assert replace(other, okvan=1).bucket_key() != hdr_uspp.bucket_key()
+    pad = padded_header([hdr, other])
+    assert (pad.nat, pad.nsp, pad.nbnd, pad.nhm, pad.nkb) == (3, 2, 12, 13, 13 + 13 + 4)
 
 
 def test_common_fft_box_bucketing() -> None:
@@ -248,6 +258,18 @@ def test_common_fft_box_bucketing() -> None:
     # A well-filled box stays put, and so does a deck that sets its own grid
     assert layout(cells(16, 24) + cells(1, 27)) == [(27, 1), (24, 16)]
     assert layout(cells(1, 24, "nr1 = 24") + cells(1, 27)) == [(24, 1), (27, 1)]
+
+    # Band counts are padded up to twice a system's own
+    def bands(*nbnd: int) -> list[int]:
+        entries = [ExportedSystem(i, DFTSystem(name=str(i), input_text=""), Path("x"), replace(_make_header(), nbnd=n)) for i, n in enumerate(nbnd)]
+        return [len(b.entries) for b in make_buckets(entries, MAX_FFT_GROWTH)]
+
+    assert bands(8, 12, 16) == [3]
+    assert bands(8, 16, 20) == [2, 1]
+
+    # Systems that already fill the GPU are not padded
+    big = [ExportedSystem(i, DFTSystem(name=str(i), input_text=""), Path("x"), replace(_make_header(), nks=400, nbnd=n)) for i, n in enumerate((40, 60))]
+    assert len(make_buckets(big, MAX_FFT_GROWTH)) == 2
 
 
 def test_shard_buckets_covers_every_system_once() -> None:
@@ -448,6 +470,50 @@ def test_mixed_functional_batch_matches_pw() -> None:
         results = eng.run_systems(systems).results
     for r, e_ref in zip(results, pw_ref.values()):
         assert abs(r.free_energy_ry - e_ref) < 1e-6
+
+
+def _crystal(name: str, ibrav: int, celldm: float, atoms: list[tuple[str, float]], extra: str = "") -> DFTSystem:
+    """A cubic-family crystal with its atoms on the cell diagonal, on an explicit 36^3 FFT box."""
+    species = list(dict.fromkeys(a for a, _ in atoms))
+    return DFTSystem(
+        name=name, pseudo_dir=DOJO_PSEUDO,
+        input_text=(
+            f"&CONTROL\n  calculation = 'scf', prefix = '{name}', outdir = './out', pseudo_dir = '{DOJO_PSEUDO}', disk_io = 'none',\n/\n"
+            f"&SYSTEM\n  ibrav = {ibrav}, celldm(1) = {celldm}, nat = {len(atoms)}, ntyp = {len(species)},\n"
+            "  ecutwfc = 40.0, ecutrho = 160.0, nr1 = 36, nr2 = 36, nr3 = 36,\n"
+            f"  occupations = 'smearing', smearing = 'cold', degauss = 0.01,{extra}\n/\n"
+            "&ELECTRONS\n  conv_thr = 1.0d-10, mixing_beta = 0.4,\n/\nATOMIC_SPECIES\n"
+            + "".join(f"  {s} 1.0 {s}.upf\n" for s in species)
+            + "ATOMIC_POSITIONS alat\n"
+            + "".join(f"  {a} {x} {x} {x}\n" for a, x in atoms)
+            + "K_POINTS automatic\n  4 4 4 0 0 0\n"
+        ),
+    )
+
+
+def test_mixed_structure_batch_matches_pw() -> None:
+    """Crystals that differ in atoms, species, projectors and bands share a batch and each match pw.x."""
+    gpus = discover_gpus()
+    if not gpus:
+        _skip("No NVIDIA GPUs available")
+    if not (DOJO_PSEUDO / "Al.upf").exists():
+        _skip("PseudoDojo table missing: run scripts/fetch_pseudodojo.sh")
+
+    spin = "\n  nspin = 2, starting_magnetization(1) = 0.5,"
+    pw_ref = [  # (crystal, pw.x total energy in Ry), one batch per spin treatment
+        (_crystal("al", 2, 7.65, [("Al", 0.0)]), -4.61328833),
+        (_crystal("si", 2, 10.26, [("Si", 0.0), ("Si", 0.25)]), -16.91090883),
+        (_crystal("mgo", 2, 7.96, [("Mg", 0.0), ("O", 0.5)]), -150.73364387),
+        (_crystal("nacl", 2, 10.66, [("Na", 0.0), ("Cl", 0.5)]), -123.69186998),
+        (_crystal("fe", 3, 5.42, [("Fe", 0.0)], spin), -248.33371588),
+        (_crystal("feco", 1, 5.39, [("Fe", 0.0), ("Co", 0.5)], spin + " starting_magnetization(2) = 0.5,"), -551.03853834),
+        (_crystal("al_nc", 2, 7.65, [("Al", 0.0)], "\n  noncolin = .true.,"), -4.61328833),
+        (_crystal("mgo_nc", 2, 7.96, [("Mg", 0.0), ("O", 0.5)], "\n  noncolin = .true.,"), -150.73364387),
+    ]
+    with TensorBatchedDFT(gpu_id=gpus[0].index) as eng:
+        results = eng.run_systems([s for s, _ in pw_ref]).results
+    assert [r.multi_slots for r in results] == [4, 4, 4, 4, 2, 2, 2, 2]
+    assert max(abs(r.free_energy_ry - e) for r, (_, e) in zip(results, pw_ref)) < 5e-8
 
 
 def test_unrunnable_systems_fail_alone() -> None:

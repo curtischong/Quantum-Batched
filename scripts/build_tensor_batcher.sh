@@ -9,7 +9,7 @@ SRC="$REPO_ROOT/vyvanse_sim/csrc/vyvanse_batched_scf.cu"
 OUT="$REPO_ROOT/vyvanse_sim/libvyvanse_batched.so"
 
 echo "[build_tensor_batcher] Compiling $SRC -> $OUT (arch=$GPU_ARCH)"
-nvcc -O3 -std=c++17 -arch="$GPU_ARCH" -shared -Xcompiler -fPIC \
+nvcc -O3 -std=c++17 -arch="$GPU_ARCH" --default-stream per-thread -shared -Xcompiler -fPIC \
     -Xlinker -rpath,"$CUDADIR/lib64" \
     -Xlinker -rpath,"$NVHPC/math_libs/lib64" \
     "$SRC" -o "$OUT.new" \
