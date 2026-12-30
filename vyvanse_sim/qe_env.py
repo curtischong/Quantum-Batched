@@ -8,6 +8,21 @@ import re
 from pathlib import Path
 
 
+def container_memory_bytes() -> int:
+    """Memory this process and its children may hold between them.
+
+    Inside a container that is the container's limit, not the RAM of the host that /proc/meminfo and
+    `free` report: a container that reaches its limit is killed whole.
+    """
+    physical = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    limits = [
+        int(text)
+        for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
+        if Path(path).is_file() and (text := Path(path).read_text().strip()).isdigit()
+    ]
+    return min([physical, *limits])
+
+
 def discover_nvhpc_env() -> dict[str, str]:
     """Build PATH and LD_LIBRARY_PATH entries for NVIDIA HPC SDK + HPC-X if installed."""
     nvhpc_root = os.environ.get("NVHPC", "")
@@ -103,16 +118,16 @@ def rewrite_qe_paths(
 
 def build_qe_env(
     *,
-    gpu_index: int,
+    gpu_index: int | None,
     nvhpc_env: dict[str, str] | None = None,
     extra_env: dict[str, str] | None = None,
     tmpdir: Path | None = None,
 ) -> dict[str, str]:
-    """Build a clean single-GPU runtime environment for QE `pw.x` / `ph.x`."""
+    """Build a clean single-GPU runtime environment for QE `pw.x` / `ph.x`, or one without a GPU."""
     env = os.environ.copy()
     if nvhpc_env:
         env.update(nvhpc_env)
-    env["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
+    env["CUDA_VISIBLE_DEVICES"] = "" if gpu_index is None else str(gpu_index)
     env["OMP_NUM_THREADS"] = "1"
     env["OPENBLAS_NUM_THREADS"] = "1"
     env["MKL_NUM_THREADS"] = "1"

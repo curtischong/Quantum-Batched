@@ -4076,10 +4076,10 @@ index 7524f46f7..6c8260616 100644
  END MODULE paw_exx
  !=----------------------------------------------------------------------------=!
 diff --git a/PW/src/pwscf.f90 b/PW/src/pwscf.f90
-index a89712727..f62237ef0 100644
+index a89712727..56cb56516 100644
 --- a/PW/src/pwscf.f90
 +++ b/PW/src/pwscf.f90
-@@ -37,9 +37,26 @@ PROGRAM pwscf
+@@ -37,9 +37,28 @@ PROGRAM pwscf
    !! @bug
    !! No bug.
    !!
@@ -4089,7 +4089,10 @@ index a89712727..f62237ef0 100644
 +  USE kinds,                ONLY : DP
 +  USE environment,          ONLY : environment_start, environment_end
 +  USE random_numbers,       ONLY : randy
++#if defined(__CUDA)
 +  USE random_numbers_gpum,  ONLY : randy_vect_gpu
++  USE qe_gpu_accel_mod,     ONLY : qe_accel_reset_job
++#endif
 +  USE mp_global,            ONLY : mp_startup, mp_global_end
 +  USE mp,                   ONLY : mp_bcast
 +  USE mp_images,            ONLY : intra_image_comm
@@ -4097,8 +4100,7 @@ index a89712727..f62237ef0 100644
 +  USE io_files,             ONLY : iuntmp, seqopn, pseudo_dir_cur
 +  USE fft_base,             ONLY : dfftp, dffts
 +  USE funct,                ONLY : reset_funct
-+  USE qe_gpu_accel_mod,     ONLY : qe_accel_reset_job
-+  USE qe_batch_export_mod,  ONLY : run_pwscf_export
++  USE qe_batch_export_mod,  ONLY : run_pwscf_export, export_too_big
 +  USE read_pseudo_mod,      ONLY : upf_cache_on
 +  USE beta_mod,             ONLY : deallocate_tab_beta
 +  USE qrad_mod,             ONLY : deallocate_tab_qrad
@@ -4109,7 +4111,7 @@ index a89712727..f62237ef0 100644
    USE command_line_options, ONLY : input_file_, command_line, nimage_
    USE upf_utils,            ONLY : matches
    !
-@@ -53,9 +70,105 @@ PROGRAM pwscf
+@@ -53,9 +72,107 @@ PROGRAM pwscf
    !! Status at exit
    LOGICAL :: use_images
    !! true if running "manypw.x"
@@ -4177,7 +4179,7 @@ index a89712727..f62237ef0 100644
 +              CLOSE( UNIT = iuntmp, STATUS = 'DELETE' )
 +           END IF
 +        END IF
-+        CALL close_files( lflag )
++        IF ( exit_status /= export_too_big ) CALL close_files( lflag )
 +        CALL print_clock_pw()
 +        CALL clean_pw( .TRUE. )
 +        CALL environment_end( )
@@ -4188,16 +4190,18 @@ index a89712727..f62237ef0 100644
 +        CALL deallocate_tab_rhoat()
 +        CALL deallocate_tab_rhc()
 +        CALL deallocate_tab_tac()
-+        CALL deallocate_tab_vloc()
++        IF ( exit_status /= export_too_big ) CALL deallocate_tab_vloc()  ! allocated by init_run
 +        dfftp%nr1 = 0; dfftp%nr2 = 0; dfftp%nr3 = 0
 +        dffts%nr1 = 0; dffts%nr2 = 0; dffts%nr3 = 0
 +        pseudo_dir_cur = ' '
 +        CALL reset_funct()
-+        CALL qe_accel_reset_job()
 +        rand_reset_dummy = randy( -1 )
++#if defined(__CUDA)
++        CALL qe_accel_reset_job()
 +        ALLOCATE( rand_reset_d(1) )
 +        CALL randy_vect_gpu( rand_reset_d, 1, -1 )
 +        DEALLOCATE( rand_reset_d )
++#endif
 +        has_been_read = .FALSE.
 +
 +        IF ( ionode ) THEN
@@ -4722,16 +4726,18 @@ index 6be1cc20f..858630747 100644
    incr = 1
    dffts_nnr = dffts%nnr
 diff --git a/PW/src/wfcinit.f90 b/PW/src/wfcinit.f90
-index 62699c2f3..64df8d4db 100644
+index 62699c2f3..92067b320 100644
 --- a/PW/src/wfcinit.f90
 +++ b/PW/src/wfcinit.f90
-@@ -41,10 +41,13 @@ SUBROUTINE wfcinit()
+@@ -41,10 +41,15 @@ SUBROUTINE wfcinit()
    USE qes_libs_module,      ONLY : qes_reset
    USE uspp_init,            ONLY : init_us_2
    USE control_flags,        ONLY : use_gpu
++#if defined(__CUDA)
 +  ! QE_GPU_ACCEL_WFCINIT_USE
 +  USE qe_gpu_accel_mod,     ONLY : qe_accel_init_env, qe_accel_evc_cache
 +  USE qe_gpu_wrappers,      ONLY : qe_call_evc_cache_put
++#endif
    !
    IMPLICIT NONE
    !
@@ -4740,7 +4746,19 @@ index 62699c2f3..64df8d4db 100644
    LOGICAL :: exst, exst_mem, exst_file, opnd_file, twfcollect_file
    CHARACTER (LEN=256)  :: dirname
    TYPE ( output_type ) :: output_obj
-@@ -222,9 +225,17 @@ SUBROUTINE wfcinit()
+@@ -183,8 +188,10 @@ SUBROUTINE wfcinit()
+   ! ... exit here if starting from file or for non-scf calculations.
+   ! ... In the latter case the starting wavefunctions are not
+   ! ... calculated here but just before diagonalization (to reduce I/O)
++  ! ... 'engine' is set by the batched export: the batched engine draws its own start
+   !
+-  IF (  ( .NOT. lscf .AND. .NOT. lelfield ) .OR. TRIM(starting_wfc) == 'file' ) THEN
++  IF (  ( .NOT. lscf .AND. .NOT. lelfield ) .OR. TRIM(starting_wfc) == 'file' &
++        .OR. TRIM(starting_wfc) == 'engine' ) THEN
+      !
+      CALL stop_clock( 'wfcinit' )
+      RETURN
+@@ -222,9 +229,19 @@ SUBROUTINE wfcinit()
       !
       ! ... write  starting wavefunctions to file
       !
@@ -4748,11 +4766,13 @@ index 62699c2f3..64df8d4db 100644
       IF ( nks > 1 .OR. (io_level > 1) .OR. lelfield ) THEN
 -        !$acc update self(evc)
 -        CALL save_buffer ( evc, nwordwfc, iunwfc, ik )
-+        CALL qe_accel_init_env()
 +        wfc_cache_ok = 0
++#if defined(__CUDA)
++        CALL qe_accel_init_env()
 +        IF ( qe_accel_evc_cache .AND. use_gpu .AND. nks > 1 .AND. (.NOT. lelfield) .AND. (io_level <= 1) ) THEN
 +           CALL qe_call_evc_cache_put( ik, evc, wfc_cache_ok )
 +        END IF
++#endif
 +        IF ( wfc_cache_ok == 0 ) THEN
 +           !$acc update self(evc)
 +           CALL save_buffer ( evc, nwordwfc, iunwfc, ik )

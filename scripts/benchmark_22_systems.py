@@ -292,7 +292,7 @@ def run_batched(systems: list[DFTSystem], cache_dir: Path) -> BatchedCall:
     export_s: dict[str, float] = {}
     buckets: list[BucketTiming] = []
     t0 = time.perf_counter()
-    with TensorBatchedDFT(0, cache_dir=cache_dir) as eng:
+    with TensorBatchedDFT(0, cache_dir=cache_dir, max_cpu_exporters=0) as eng:  # one export at a time, each timed
         exporter = eng._get_exporter()
         try_export, run_files, run_phonon = exporter.try_export, eng._run_vyv_files_raw, eng._run_phonon_raw
 

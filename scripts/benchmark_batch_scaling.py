@@ -3,17 +3,17 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy"]
 # ///
-"""How batching scales: 1, 4, 8 and 16 different systems, Quantum Batched against Quantum-VYVANSE.
+"""How batching scales: 1 to 64 different systems, Quantum Batched against Quantum-VYVANSE.
 
 Every system in a family is a different crystal: its own strained cell (so its own plane waves, k-points
 and FFT box) and, for silicon, its own atomic positions. A batch of N is the family's first N systems.
 
   warmup     load the GPU, untimed, before anything is measured
-  baseline   Quantum-VYVANSE pw.x, each of the 16 systems in its own process (one pass)
+  baseline   Quantum-VYVANSE pw.x, each of the 64 systems in its own process (one pass)
   batched    one cold `run_systems` call per batch size, engine creation to results (one pass)
   report     speedup at each batch size, with and without the baseline's process startup
 
-Results accumulate in results/vyvanse_batch_scaling.json.
+Results accumulate in results/vyvanse_batch_scaling.json, or the file given by --store.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from vyvanse_sim.types import DFTSystem
 
 STORE = REPO_ROOT / "results" / "vyvanse_batch_scaling.json"
 WORK = REPO_ROOT / "work" / "bench_batch_scaling"
-SIZES = (1, 4, 8, 16)
+SIZES = (1, 4, 8, 16, 32, 64)
 STRAIN = 0.04
 
 A_SI = 10.26
@@ -154,14 +154,15 @@ def main() -> None:
     ap.add_argument("mode", choices=("warmup", "baseline", "batched", "report"))
     ap.add_argument("--only", default="", help="comma-separated family keys")
     ap.add_argument("--seconds", type=float, default=90.0, help="warmup length")
+    ap.add_argument("--store", type=Path, default=STORE, help="results file")
     args = ap.parse_args()
 
     only = set(filter(None, args.only.split(",")))
     families = [f for f in build_families() if not only or f[0] in only]
-    store: dict[str, object] = json.loads(STORE.read_text()) if STORE.is_file() else {}
+    store: dict[str, object] = json.loads(args.store.read_text()) if args.store.is_file() else {}
 
     def save() -> None:
-        STORE.write_text(json.dumps(store, indent=2) + "\n")
+        args.store.write_text(json.dumps(store, indent=2) + "\n")
 
     if args.mode == "warmup":
         warmup(args.seconds)

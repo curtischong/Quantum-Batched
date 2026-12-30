@@ -25,6 +25,7 @@ import hashlib
 import itertools
 import math
 import os
+import queue
 import re
 import shutil
 import struct
@@ -35,10 +36,10 @@ import time
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import BinaryIO, Callable, Sequence
+from typing import BinaryIO, Callable, Iterable, Iterator, Sequence
 
 from vyvanse_sim.gpu import GPUTelemetryMonitor, discover_gpus
-from vyvanse_sim.qe_env import build_qe_env, discover_nvhpc_env, rewrite_qe_paths
+from vyvanse_sim.qe_env import build_qe_env, container_memory_bytes, discover_nvhpc_env, rewrite_qe_paths
 from vyvanse_sim.types import (
     BatchSummary,
     DFTResult,
@@ -47,6 +48,7 @@ from vyvanse_sim.types import (
 )
 
 RY_TO_EV = 13.605693122994
+EXPORT_TOO_BIG = 3  # pw.x EXPORT status of a deck it leaves to the GPU build (export_too_big in patches/qe_batch_export.f90)
 FORCES_VYV_VERSION = 4  # first state-file version that carries the atomic-charge table
 FEATURE_VYV_VERSION = 5  # first state-file version that carries the unsupported-feature mask
 
@@ -410,6 +412,19 @@ MAX_FFT_GROWTH = 1.5
 MAX_BAND_GROWTH = 2.0
 # Buckets solved on one GPU at once, each in its own engine with its own shapes
 MAX_LANES = 4
+# pw.x processes of the CPU build that set structures up at once, each on its own core
+MAX_CPU_EXPORTERS = 32
+# Largest deck a CPU exporter computes starting wavefunctions for, in k-points x bands x FFT grid points:
+# about a quarter second on one core. Above it they are most of the setup, and gigabytes of state for a
+# large structure, so the exporter leaves them out and the engine draws its own on the GPU. A deck whose
+# start the engine cannot draw (hybrid, Gamma-only) is set up by the pw.x that uses the GPU instead, one at a time.
+MAX_CPU_EXPORT_WORK = 1.0e7
+# A system past this many k-points x bands x FFT grid points fills a lane by itself, so it is solved
+# as soon as it is exported instead of waiting to share a batch.
+LANE_FILLING_WORK = 1.0e8
+# Share of the container's memory the buckets being solved may hold between them as host copies of
+# their states. A state is read whole, gigabytes for a structure with many k-points, before it moves to the GPU.
+LANE_HOST_MEMORY_FRACTION = 0.35
 # GPU bytes a running bucket needs beyond its state tensors and Davidson workspace (FFT buffers, plans)
 LANE_OVERHEAD_BYTES = 4 * 1024**3
 # FFT boxes with at least this many cells already batch well, so those cells never move to a larger box
@@ -437,13 +452,14 @@ class SystemBucket:
 
 @dataclass(frozen=True)
 class _LaneJob:
-    """A bucket waiting for a lane, with the GPU memory it needs to run at full speed."""
+    """A bucket waiting for a lane, with the GPU memory it needs to run at full speed and the host memory its states take."""
 
     index: int
     bucket: SystemBucket
     width: int
     gpu_bytes: int
     davidson_bytes: int
+    host_bytes: int
 
 
 class GpuOutOfMemory(RuntimeError):
@@ -459,6 +475,10 @@ class _Group:
     max_points: tuple[float, float]  # dense, smooth
     max_nbnd: float
     members: list[ExportedSystem]
+
+
+def fills_a_lane(header: VYV1Header) -> bool:
+    return header.nks * header.nbnd * header.nnr > LANE_FILLING_WORK
 
 
 def make_buckets(
@@ -693,20 +713,24 @@ class QEStateExporter:
 
     Reuses one persistent process (~0.05-0.15s per unique input) and caches exported
     VYV1 files by SHA-256 of the rewritten input text so repeated templates cost ~0 ms.
+    With `gpu_index=None` the process is the CPU build of pw.x: it never touches a GPU, so many
+    run at once, and it turns down decks above `max_work`.
     """
 
     def __init__(
         self,
         *,
         qe_bin_dir: Path = Path("/opt/qe-vyvanse/bin"),
-        gpu_index: int = 0,
+        gpu_index: int | None = 0,
         cache_dir: Path | None = None,
+        max_work: float | None = None,
     ) -> None:
         self.exe = qe_bin_dir / "pw.x"
         self.gpu_index = gpu_index
+        self.max_work = max_work
         self._owns_cache = cache_dir is None
         self.cache_dir = Path(cache_dir) if cache_dir is not None else Path(
-            tempfile.mkdtemp(prefix=f"vyv-export-g{gpu_index}-")
+            tempfile.mkdtemp(prefix="vyv-export-")
         )
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._tmpdir = self.cache_dir / "_tmp"
@@ -724,7 +748,8 @@ class QEStateExporter:
         env = build_qe_env(
             gpu_index=self.gpu_index,
             nvhpc_env=self._nvhpc_env,
-            extra_env={"QE_BATCH_DAEMON": "1"},
+            extra_env={"QE_BATCH_DAEMON": "1"}
+            | ({} if self.max_work is None else {"QE_EXPORT_MAX_WORK": f"{self.max_work:.6e}"}),
             tmpdir=self._tmpdir,
         )
         self._proc = subprocess.Popen(
@@ -816,8 +841,11 @@ class QEStateExporter:
                     parts = line.strip().split()
                     rc = int(parts[1]) if len(parts) > 1 else 0
                     break
+            if rc == EXPORT_TOO_BIG:
+                return "this exporter leaves the deck to the GPU build"
             if rc != 0 or not vyv_path.is_file():
                 self._stop()
+                vyv_path.unlink(missing_ok=True)
                 return f"pw.x EXPORT returned {rc}"
 
             hdr = read_vyv1_header(vyv_path)
@@ -856,19 +884,70 @@ class QEStateExporter:
 
 
 def export_or_fail(
-    index: int, system: DFTSystem, exporter: QEStateExporter, forces: bool
-) -> ExportedSystem | DFTResult:
-    """Export one pw system, or the failed result that reports why it cannot run."""
+    index: int, system: DFTSystem, exporter: QEStateExporter, forces: bool, *, final: bool = True
+) -> ExportedSystem | DFTResult | None:
+    """Export one pw system, or the failed result that reports why it cannot run.
+
+    With `final` off, None when `exporter` turned the deck down or failed on it: another exporter may take it.
+    """
     reason = _pw_ineligible_reason(system)
     if not reason:
         state = exporter.try_export(system)
         if isinstance(state, str):
+            if not final:
+                return None
             reason = f"pw.x rejected the deck: {state}"
         else:
             reason = state[1].unsupported_reason or (state[1].forces_unsupported_reason if forces else "")
             if not reason:
                 return ExportedSystem(index, system, *state)
     return _failed_result(system, f"not run by the batched engine: {reason}")
+
+
+def export_stream(
+    items: Sequence[tuple[int, DFTSystem]], tiers: Sequence[Sequence[QEStateExporter]], forces: bool
+) -> Iterator[tuple[int, ExportedSystem | DFTResult]]:
+    """Export every (index, pw system), yielding each index and state as soon as it is ready, in no set order.
+
+    Every exporter works on one distinct deck at a time, since two must not write the same state
+    file. A deck starts with the exporters of the first tier; one they turn down or fail on moves
+    to the next tier, and the answer of the last tier stands.
+    """
+    tiers = [tier for tier in tiers if tier]
+    decks: dict[str, list[tuple[int, DFTSystem]]] = {}
+    for idx, system in items:
+        decks.setdefault(QEStateExporter._digest(system), []).append((idx, system))
+    waiting: list[queue.SimpleQueue[list[tuple[int, DFTSystem]] | None]] = [queue.SimpleQueue() for _ in tiers]
+    ready: queue.SimpleQueue[tuple[int, ExportedSystem | DFTResult] | BaseException] = queue.SimpleQueue()
+    for same_deck in decks.values():
+        waiting[0].put(same_deck)
+
+    def work(tier: int, exporter: QEStateExporter) -> None:
+        try:
+            while (same_deck := waiting[tier].get()) is not None:
+                first = export_or_fail(*same_deck[0], exporter, forces, final=tier == len(tiers) - 1)
+                if first is None:
+                    waiting[tier + 1].put(same_deck)
+                    continue
+                ready.put((same_deck[0][0], first))
+                for idx, system in same_deck[1:]:
+                    ready.put((idx, export_or_fail(idx, system, exporter, forces)))
+        except BaseException as failure:  # the caller, blocked on `ready`, must hear of it
+            ready.put(failure)
+
+    for tier, exporters in enumerate(tiers):
+        for exporter in exporters:
+            threading.Thread(target=work, args=(tier, exporter), daemon=True).start()
+    try:
+        for _ in items:
+            state = ready.get()
+            if isinstance(state, BaseException):
+                raise state
+            yield state
+    finally:
+        for tier, exporters in enumerate(tiers):
+            for _ in exporters:
+                waiting[tier].put(None)
 
 
 @dataclass
@@ -992,17 +1071,22 @@ class TensorBatchedDFT:
         max_vram_fraction: float = 0.72,
         telemetry_interval_s: float = 0.1,
         max_lanes: int = MAX_LANES,
+        qe_export_bin_dir: Path = Path("/opt/qe-export-cpu/bin"),
+        max_cpu_exporters: int = MAX_CPU_EXPORTERS,
     ) -> None:
         self.gpu_id = gpu_id
         self.qe_bin_dir = Path(qe_bin_dir)
+        self.qe_export_bin_dir = Path(qe_export_bin_dir)
         self.max_vram_fraction = max_vram_fraction
         self.max_lanes = max_lanes
+        self.max_cpu_exporters = max_cpu_exporters
         self.telemetry_interval_s = telemetry_interval_s
         self._lib = _load_batched_lib()
         self._handle: int | None = self._lib.vyvanse_batch_create(int(gpu_id))
         if not self._handle:
             raise RuntimeError(f"Failed to create BatchedGPUEngine on GPU {gpu_id}")
         self._exporter: QEStateExporter | None = None
+        self._cpu_exporters: list[QEStateExporter] = []
         self._cache_dir = cache_dir
         self._lock = threading.Lock()
         self._davidson_budget = 0
@@ -1048,6 +1132,26 @@ class TensorBatchedDFT:
             )
         return self._exporter
 
+    def _get_cpu_exporters(self, n: int) -> list[QEStateExporter]:
+        """Up to `n` exporters of the CPU build, writing to the cache folder of `_get_exporter`.
+
+        None if that build is not installed, or under QE_MC_PBE, which only the GPU build reads.
+        """
+        if not (self.qe_export_bin_dir / "pw.x").is_file() or os.environ.get("QE_MC_PBE", "0").strip() != "0":
+            return []
+        cache_dir = self._get_exporter().cache_dir
+        while len(self._cpu_exporters) < min(n, self.max_cpu_exporters):
+            self._cpu_exporters.append(QEStateExporter(
+                qe_bin_dir=self.qe_export_bin_dir, gpu_index=None, cache_dir=cache_dir, max_work=MAX_CPU_EXPORT_WORK,
+            ))
+        return self._cpu_exporters[:n]
+
+    def _export(
+        self, items: Sequence[tuple[int, DFTSystem]], forces: bool, gpu_exporters: Sequence[QEStateExporter] = ()
+    ) -> Iterator[tuple[int, ExportedSystem | DFTResult]]:
+        """Export every (index, pw system) as `export_stream` does: on CPU cores at once, and what those leave one per GPU exporter at a time."""
+        return export_stream(items, [self._get_cpu_exporters(len(items)), gpu_exporters or [self._get_exporter()]], forces)
+
     def close(self) -> None:
         for lane in self._lanes:
             lane.close()
@@ -1056,6 +1160,9 @@ class TensorBatchedDFT:
             if self._handle is not None:
                 self._lib.vyvanse_batch_destroy(self._handle)
                 self._handle = None
+            for exporter in self._cpu_exporters:
+                exporter.close()
+            self._cpu_exporters = []
             if self._exporter is not None:
                 self._exporter.close()
                 self._exporter = None
@@ -1123,31 +1230,39 @@ class TensorBatchedDFT:
         )
         return results, b_width
 
-    def _solve_buckets(
+    def _lane(self, i: int) -> TensorBatchedDFT:
+        """Engine of lane `i` on this GPU: this engine, then others made when first needed."""
+        while len(self._lanes) < i:
+            self._lanes.append(TensorBatchedDFT(
+                self.gpu_id, qe_bin_dir=self.qe_bin_dir, cache_dir=self._cache_dir, max_vram_fraction=self.max_vram_fraction,
+            ))
+        return self._lanes[i - 1] if i else self
+
+    def _solve_stream(
         self,
-        buckets: Sequence[SystemBucket],
+        exports: Iterable[ExportedSystem],
         *,
+        max_fft_growth: float,
         batch_width: int | None,
         max_scf_iter: int,
         shared_template_mode: bool,
         forces: bool,
-    ) -> list[tuple[list[DFTResult], int]]:
-        """Solve every bucket, several at once when the GPU has the memory for them.
+    ) -> list[tuple[SystemBucket, list[DFTResult], int]]:
+        """Solve every system of `exports`, several buckets at once when the GPU has the memory for them.
+
+        A system that fills a lane (`fills_a_lane`) starts as soon as it is exported, so the GPU works
+        while the rest are still being set up; while every lane is busy it shares a bucket with those
+        like it that also wait. Smaller systems are held until all are exported and then grouped.
 
         Each bucket keeps its own shapes, so nothing is padded. A structure's k-points already fill
         the GPU while it applies the Hamiltonian; running buckets side by side fills the time one of
         them spends loading its state or solving small eigenproblems. Largest buckets start first,
         a bucket waits until its memory fits, and one that still runs out of memory is solved alone.
         """
-        def solve(job: _LaneJob, engine: TensorBatchedDFT | None = None) -> tuple[list[DFTResult], int]:
-            return self._run_vyv_files_raw(
-                [e.vyv_path for e in job.bucket.entries], job.bucket.header, [e.system.name for e in job.bucket.entries],
-                batch_width=job.width, max_scf_iter=max_scf_iter, shared_template_mode=shared_template_mode,
-                forces=forces, engine=engine,
-            )
+        def grouped(entries: Sequence[ExportedSystem]) -> list[SystemBucket]:
+            return make_buckets(entries, max_fft_growth, same_structure=forces)
 
-        jobs: list[_LaneJob] = []
-        for i, bucket in enumerate(buckets):
+        def job_for(index: int, bucket: SystemBucket) -> _LaneJob:
             n = len(bucket.entries)
             width = max(1, min(n, batch_width or choose_batch_width(
                 bucket.header, n, gpu_total_vram_mb=self._total_vram_mb, max_vram_fraction=self.max_vram_fraction,
@@ -1155,50 +1270,91 @@ class TensorBatchedDFT:
             )))
             davidson = width * bucket.header.estimate_davidson_bytes()
             state = width * bucket.header.estimate_per_slot_bytes(shared_lattice=False) + LANE_OVERHEAD_BYTES
-            jobs.append(_LaneJob(i, bucket, width, state + davidson, davidson))
-        n_lanes = min(self.max_lanes, len(jobs))
-        if n_lanes < 2:
-            return [solve(job) for job in jobs]
+            host = sum(e.vyv_path.stat().st_size for e in bucket.entries)
+            return _LaneJob(index, bucket, width, state + davidson, davidson, host)
+
+        def solve(job: _LaneJob, engine: TensorBatchedDFT) -> tuple[list[DFTResult], int]:
+            return self._run_vyv_files_raw(
+                [e.vyv_path for e in job.bucket.entries], job.bucket.header, [e.system.name for e in job.bucket.entries],
+                batch_width=job.width, max_scf_iter=max_scf_iter, shared_template_mode=shared_template_mode,
+                forces=forces, engine=engine,
+            )
 
         usable = int(self._total_vram_mb * 1024**2 * self.max_vram_fraction)
-        while len(self._lanes) < n_lanes:
-            self._lanes.append(TensorBatchedDFT(
-                self.gpu_id, qe_bin_dir=self.qe_bin_dir, cache_dir=self._cache_dir, max_vram_fraction=self.max_vram_fraction,
-            ))
-        self._rebuild_engine()  # this engine waits meanwhile, holding no GPU memory
-        pending = sorted(jobs, key=lambda j: -j.gpu_bytes)
+        host_usable = int(container_memory_bytes() * LANE_HOST_MEMORY_FRACTION)
+        jobs: dict[int, _LaneJob] = {}
+        pending: list[_LaneJob] = []
         solved: dict[int, tuple[list[DFTResult], int]] = {}
         alone: list[_LaneJob] = []
-        in_use = 0
+        in_use = host_in_use = 0
+        all_queued = False
         turn = threading.Condition()
 
         def work(lane: TensorBatchedDFT) -> None:
-            nonlocal in_use
+            nonlocal in_use, host_in_use
             while True:
                 with turn:
-                    while pending and not (job := next((j for j in pending if in_use == 0 or in_use + j.gpu_bytes <= usable), None)):
+                    while not (job := next((
+                        j for j in pending
+                        if in_use == 0 or (in_use + j.gpu_bytes <= usable and host_in_use + j.host_bytes <= host_usable)
+                    ), None)):
+                        if all_queued and not pending:
+                            return
                         turn.wait()
-                    if not pending:
-                        return
                     pending.remove(job)
                     in_use += job.gpu_bytes
+                    host_in_use += job.host_bytes
                 lane._davidson_budget = job.davidson_bytes if job.gpu_bytes <= usable else 0
                 try:
                     solved[job.index] = solve(job, lane)
                 except GpuOutOfMemory:
                     alone.append(job)
                 finally:
-                    lane._rebuild_engine()
+                    lane._davidson_budget = 0
+                    if not (all_queued and len(jobs) == 1):  # the only bucket of a call leaves its engine warm
+                        lane._rebuild_engine()
                     with turn:
                         in_use -= job.gpu_bytes
+                        host_in_use -= job.host_bytes
                         turn.notify_all()
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=n_lanes) as pool:
-            for running in [pool.submit(work, lane) for lane in self._lanes[:n_lanes]]:
-                running.result()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=self.max_lanes) as pool:
+            lanes: list[concurrent.futures.Future[None]] = []
+
+            def queue_job(job: _LaneJob) -> None:
+                jobs[job.index] = job
+                pending.append(job)
+                pending.sort(key=lambda j: -j.gpu_bytes)
+                while len(lanes) < min(self.max_lanes, len(jobs)):
+                    lanes.append(pool.submit(work, self._lane(len(lanes))))
+                turn.notify_all()
+
+            held: list[ExportedSystem] = []
+            try:
+                for e in exports:
+                    if not fills_a_lane(e.header):
+                        held.append(e)
+                        continue
+                    with turn:
+                        shared = next(
+                            ((j, together[0]) for j in pending for together in [grouped([*j.bucket.entries, e])] if len(together) == 1),
+                            None,
+                        )
+                        if shared:
+                            pending.remove(shared[0])
+                        queue_job(job_for(shared[0].index, shared[1]) if shared else job_for(len(jobs), grouped([e])[0]))
+                with turn:
+                    for bucket in grouped(sorted(held, key=lambda e: e.index)):
+                        queue_job(job_for(len(jobs), bucket))
+            finally:
+                with turn:
+                    all_queued = True
+                    turn.notify_all()
+            for lane in lanes:
+                lane.result()
         for job in alone:
-            solved[job.index] = solve(job)
-        return [solved[job.index] for job in jobs]
+            solved[job.index] = solve(job, self)
+        return [(job.bucket, *solved[job.index]) for job in jobs.values()]
 
     def _run_perturbed_raw(
         self,
@@ -1506,32 +1662,32 @@ class TensorBatchedDFT:
         out_results: list[DFTResult | None] = [None] * n_total
         ph_groups = _phonon_groups(systems)
 
-        t_exp0 = time.perf_counter()
-        exporter = self._get_exporter()
+        pw_items = [(idx, s) for idx, s in enumerate(systems) if s.program != "ph"]
         exported: list[ExportedSystem] = []
-        for idx, sys_obj in enumerate(systems):
-            if sys_obj.program == "ph":
-                continue
-            state = export_or_fail(idx, sys_obj, exporter, forces)
-            if isinstance(state, ExportedSystem):
-                exported.append(state)
-            else:
-                out_results[idx] = state
-        exported_by_name = {e.system.name: e for e in exported}
-        export_s = time.perf_counter() - t_exp0
+        export_s = 0.0
+
+        def exports() -> Iterator[ExportedSystem]:
+            """Every pw system as it is exported; `export_s` is when the last one was ready."""
+            nonlocal export_s
+            for idx, state in self._export(pw_items, forces):
+                if isinstance(state, ExportedSystem):
+                    exported.append(state)
+                    yield state
+                else:
+                    out_results[idx] = state
+            export_s = time.perf_counter() - t_start
 
         max_b_used = 1
         try:
             t_solve0 = time.perf_counter()
-            buckets = make_buckets(exported, max_fft_growth, same_structure=forces)
-            solved = self._solve_buckets(
-                buckets, batch_width=batch_width, max_scf_iter=max_scf_iter,
+            for bucket, res_list, b_used in self._solve_stream(
+                exports(), max_fft_growth=max_fft_growth, batch_width=batch_width, max_scf_iter=max_scf_iter,
                 shared_template_mode=shared_template_mode, forces=forces,
-            )
-            for bucket, (res_list, b_used) in zip(buckets, solved):
+            ):
                 max_b_used = max(max_b_used, b_used)
                 for e, res in zip(bucket.entries, res_list):
                     out_results[e.index] = res
+            exported_by_name = {e.system.name: e for e in exported}
 
             # Solve all grouped phonon DFPT systems in true multi-q GPU batches!
             for dep_name, grp in ph_groups.items():
@@ -1871,23 +2027,12 @@ class MultiGPUTensorPool:
         exported: list[ExportedSystem] = []
         pw_items = [(idx, s) for idx, s in enumerate(systems) if s.program != "ph"]
         if pw_items:
-            n_exp = min(len(self.engines), len(pw_items))
-            owner: dict[str, int] = {}  # one exporter per distinct deck: two must not write the same state file
-            with concurrent.futures.ThreadPoolExecutor(max_workers=n_exp) as ex:
-                futs = [
-                    ex.submit(
-                        export_or_fail, idx, sys_obj,
-                        self.engines[owner.setdefault(QEStateExporter._digest(sys_obj), len(owner) % n_exp)]._get_exporter(),
-                        forces,
-                    )
-                    for idx, sys_obj in pw_items
-                ]
-                for (idx, _), f in zip(pw_items, futs):
-                    state = f.result()
-                    if isinstance(state, ExportedSystem):
-                        exported.append(state)
-                    else:
-                        out_results[idx] = state
+            for idx, state in self.engines[0]._export(pw_items, forces, [eng._get_exporter() for eng in self.engines]):
+                if isinstance(state, ExportedSystem):
+                    exported.append(state)
+                else:
+                    out_results[idx] = state
+            exported.sort(key=lambda e: e.index)
         exported_by_name = {e.system.name: e for e in exported}
         export_s = time.perf_counter() - t_exp0
 

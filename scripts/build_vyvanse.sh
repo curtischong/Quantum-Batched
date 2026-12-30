@@ -28,7 +28,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 MODE="unified"
 PREFIX="/opt/qe-vyvanse"
 CUDA_CC="90"
-JOBS="$(nproc 2>/dev/null || echo 8)"
+# nproc counts the host's cores, and a container's memory limit does not grow with them
+JOBS="$(( $(nproc 2>/dev/null || echo 8) < 16 ? $(nproc 2>/dev/null || echo 8) : 16 ))"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

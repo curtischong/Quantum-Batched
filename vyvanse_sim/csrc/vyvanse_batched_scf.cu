@@ -120,6 +120,7 @@ struct HostSystemState {
     int okvan = 0, gamma_only = 0, doublegrid = 0;
     int nks = 0, npwx = 0, nbnd = 0, nkb = 0, nhm = 0;
     int nbnd_deck = 0;  // bands of the deck; nbnd grows to the bucket maximum when the bucket mixes band counts
+    bool engine_start = false;  // the file carries no starting wavefunctions: the engine draws them (k_random_evc)
     int lgauss = 0, ngauss = 0, niter = 100, nmix = 8, nsym = 1;
     int iexch = 1, icorr = 4, igcx = 3, igcc = 4, is_hybrid = 0, colin_mag = 0, lsign = 0;
 
@@ -332,6 +333,7 @@ static bool load_vyv1_file(const char* path, HostSystemState& st) {
     memcpy(st.at, hd + 12, 9 * sizeof(double));
     memcpy(st.bg, hd + 21, 9 * sizeof(double));
     memcpy(st.ux, hd + 30, 3 * sizeof(double));
+    st.engine_start = hd[33] != 0.0;
 
     st.ityp.resize(st.nat);
     st.nh.resize(st.nsp);
@@ -394,8 +396,10 @@ static bool load_vyv1_file(const char* path, HostSystemState& st) {
         if (!rd(st.vkb_sp.data(), st.vkb_sp.size() * sizeof(double2))) return false;
     }
 
-    st.evc.resize((size_t)st.nks * st.nbnd * st.npol * st.npwx);
-    if (!rd(st.evc.data(), st.evc.size() * sizeof(double2))) return false;
+    if (!st.engine_start) {
+        st.evc.resize((size_t)st.nks * st.nbnd * st.npol * st.npwx);
+        if (!rd(st.evc.data(), st.evc.size() * sizeof(double2))) return false;
+    }
 
     if (st.nsym > 1) {
         st.sym_s.resize((size_t)st.nsym * 9);
@@ -718,6 +722,7 @@ static void pad_system(HostSystemState& s, const PadDims& p) {
 
     s.ngm = p.ngm; s.ngms = p.ngms; s.npwx = p.npwx;
 
+    if (p.bands && s.engine_start) s.nbnd = p.nbnd;
     if (p.bands && !s.evc.empty()) {
         restride(s.evc, p.nks, s.nbnd, p.nbnd, (size_t)s.npol * p.npwx, z);
         std::mt19937_64 rng(0x5eedULL + s.nbnd);
@@ -2811,6 +2816,29 @@ __global__ void k_regrid_sphere(
     long long f = tid / ngm;
     double2 v = src[f * nnr_src + idx_src[ig]];
     dst[f * nnr_dst + idx_dst[ig]] = make_double2(v.x / nnr_src, v.y / nnr_src);
+}
+
+// Starting wavefunctions the engine draws itself: random, damped by the kinetic energy, as the bands a bucket pads with
+__global__ void k_random_evc(
+    int nks, int nbnd, int npol, int npwx, unsigned long long seed,
+    const int* __restrict__ ngk,      // [nks] of the slot
+    const double* __restrict__ g2kin, // [nks * npwx] of the slot
+    double2* __restrict__ evc         // [nks * nbnd * npol * npwx] of the slot
+) {
+    long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= (long long)nks * nbnd * npol * npwx) return;
+    int ig = (int)(tid % npwx);
+    int k = (int)(tid / ((long long)nbnd * npol * npwx));
+    if (ig >= ngk[k]) {
+        evc[tid] = make_double2(0.0, 0.0);
+        return;
+    }
+    unsigned long long x = seed + 0x9E3779B97F4A7C15ULL * (unsigned long long)(tid + 1);  // splitmix64
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    x ^= x >> 31;
+    const double damp = 1.0 / (1.0 + g2kin[(long long)k * npwx + ig]);
+    evc[tid] = make_double2(((double)(x >> 40) / 16777216.0 - 0.5) * damp, ((double)((x >> 16) & 0xFFFFFF) / 16777216.0 - 0.5) * damp);
 }
 
 // Copy evc_all[b, k] <-> psi_c[c]
@@ -6790,9 +6818,11 @@ struct BatchedGPUEngine {
             if (tmpl_evc_d != nullptr && s.evc.empty()) {
                 CUDA_CHECK_VOID(cudaMemcpy(evc_d + (size_t)b * nks * nbnd * kdim, tmpl_evc_d,
                                            (size_t)nks * nbnd * kdim * sizeof(double2), cudaMemcpyDeviceToDevice));
-            } else {
+            } else if (!s.engine_start) {
                 CUDA_CHECK_VOID(cudaMemcpy(evc_d + (size_t)b * nks * nbnd * kdim, s.evc.data(),
                                            (size_t)nks * nbnd * kdim * sizeof(double2), cudaMemcpyHostToDevice));
+                // The largest part of a state, gigabytes for a structure with many k-points: nothing reads the host copy again
+                std::vector<double2>().swap(systems[sys_idx].evc);
             }
             CUDA_CHECK_VOID(cudaMemcpy(vltot_d + (size_t)b * nnr, s.vltot.data(),
                                        (size_t)nnr * sizeof(double), cudaMemcpyHostToDevice));
@@ -6837,6 +6867,7 @@ struct BatchedGPUEngine {
                 if (nkb > 0) {
                     CUDA_CHECK_VOID(cudaMemcpy(vkb_sp_d + (size_t)b * nks * nsp * nhm * npwx, s.vkb_sp.data(),
                                                (size_t)nks * nsp * nhm * npwx * sizeof(double2), cudaMemcpyHostToDevice));
+                    std::vector<double2>().swap(systems[sys_idx].vkb_sp);
                 }
             }
             if (max_nsym > 1 && s.nsym > 1) {
@@ -6850,6 +6881,13 @@ struct BatchedGPUEngine {
                 for (int ns = 0; ns < s.nsym; ++ns) trev_inv[ns] = s.sym_trev[s.sym_invs[ns]];
                 CUDA_CHECK_VOID(cudaMemcpy(sym_trev_inv_d + (size_t)b * max_nsym, trev_inv.data(),
                                            (size_t)s.nsym * sizeof(int), cudaMemcpyHostToDevice));
+            }
+            if (s.engine_start) {
+                long long tot = (long long)nks * nbnd * kdim;
+                k_random_evc<<<(int)((tot + 255) / 256), 256>>>(
+                    nks, nbnd, npol, npwx, 0x5eedULL + (unsigned long long)sys_idx,
+                    ngk_d + (size_t)b * nks, g2kin_d + (size_t)(shared_k ? 0 : b) * nks * npwx,
+                    evc_d + (size_t)b * nks * nbnd * kdim);
             }
         };
 
@@ -8026,6 +8064,7 @@ struct BatchedGPUEngine {
             dst.domag = tmpl.domag; dst.noncolin = tmpl.noncolin; dst.lspinorb = tmpl.lspinorb;
             dst.okvan = tmpl.okvan; dst.gamma_only = tmpl.gamma_only; dst.doublegrid = tmpl.doublegrid;
             dst.nks = tmpl.nks; dst.npwx = tmpl.npwx; dst.nbnd = dst.nbnd_deck = tmpl.nbnd; dst.nkb = tmpl.nkb; dst.nhm = tmpl.nhm;
+            dst.engine_start = tmpl.engine_start;
             dst.lgauss = tmpl.lgauss; dst.ngauss = tmpl.ngauss; dst.niter = tmpl.niter; dst.nmix = tmpl.nmix;
             dst.nsym = tmpl.nsym; dst.iexch = tmpl.iexch; dst.icorr = tmpl.icorr;
             dst.igcx = tmpl.igcx; dst.igcc = tmpl.igcc; dst.is_hybrid = tmpl.is_hybrid;

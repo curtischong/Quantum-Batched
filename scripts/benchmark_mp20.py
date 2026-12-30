@@ -13,8 +13,10 @@ a Gamma-centred k-mesh of fixed spacing, no spin polarization.
 
   decks      write the sample's pw.x inputs and print what was drawn
   warmup     load the GPU, untimed, before anything is measured
-  baseline   Quantum-VYVANSE pw.x, each structure in its own process (one pass)
+  baseline   Quantum-VYVANSE pw.x, each structure in its own process (one pass);
+             `--program upstream` times unmodified Quantum ESPRESSO 7.6 on the GPU the same way
   batched    one cold `run_systems` call per batch size, engine creation to results (one pass)
+  by-size    one cold `run_systems` call per group of structures of similar size (one pass)
   same-grid  pw.x again, untimed, on the FFT grid each structure had in its batch
   report     speedup at each batch size, with and without the baseline's process startup
 
@@ -56,7 +58,9 @@ MP20_URL = "https://raw.githubusercontent.com/txie-93/cdvae/main/data/mp_20"
 PSEUDO = REPO_ROOT / "pseudos" / "pseudodojo_nc_sr_pbe_standard_04"
 STORE = REPO_ROOT / "results" / "vyvanse_mp20_scaling.json"
 SCRATCH = Path(tempfile.gettempdir()) / "vyvanse_bench_mp20"
-SIZES = (1, 4, 8, 16, 32, 64)
+SIZES = (1, 2, 4, 8, 16, 32, 64)
+# Atoms per cell, first and last of each group that `by-size` times on its own
+ATOM_GROUPS = ((1, 4), (5, 8), (9, 12), (13, 16), (17, 20))
 SEED = 20
 K_SPACING = 0.25  # 1/angstrom, 2 pi included: the density of the Materials Project relaxation set
 DEGAUSS_RY = 0.01
@@ -124,8 +128,14 @@ def deck(entry: Entry) -> str:
     )
 
 
-def build_sample(n: int = max(SIZES), seed: int = SEED) -> list[DFTSystem]:
-    pool = load_pool()
+def n_atoms(entry: Entry) -> int:
+    """Atoms in the cell, from the formula line of its CIF."""
+    formula = re.search(r"_chemical_formula_sum\s+(.*)", entry.cif).group(1)
+    return sum(int(count) for count in re.findall(r"[A-Z][a-z]?(\d+)", formula))
+
+
+def build_sample(n: int = max(SIZES), seed: int = SEED, atoms: int | None = None) -> list[DFTSystem]:
+    pool = [entry for entry in load_pool() if atoms is None or n_atoms(entry) == atoms]
     picks = random.Random(seed).sample(range(len(pool)), n)
     return [
         DFTSystem(
@@ -136,8 +146,12 @@ def build_sample(n: int = max(SIZES), seed: int = SEED) -> list[DFTSystem]:
     ]
 
 
-def write_decks(systems: list[DFTSystem], seed: int) -> None:
-    out = REPO_ROOT / "work" / "bench_mp20" / f"decks_seed{seed}"
+def in_group(s: DFTSystem, group: tuple[int, int]) -> bool:
+    return group[0] <= int(re.search(r"nat = (\d+)", s.input_text).group(1)) <= group[1]
+
+
+def write_decks(systems: list[DFTSystem], seed: int, atoms: int | None) -> None:
+    out = REPO_ROOT / "work" / "bench_mp20" / (f"decks_seed{seed}" + ("" if atoms is None else f"_{atoms}atoms"))
     out.mkdir(parents=True, exist_ok=True)
     for s in systems:
         (out / f"{s.name}.in").write_text(s.input_text)
@@ -214,6 +228,8 @@ def report(store: dict[str, object], systems: list[DFTSystem]) -> None:
     wall = [statistics.median(p[s.name]["wall_s"] for p in passes) for s in systems]
     internal = [statistics.median(p[s.name]["qe_wall_s"] for p in passes) for s in systems]
     regridded = store.get("same_grid", {})
+    plain = store.get("baseline_upstream", [])
+    plain_wall = [statistics.median(p[s.name]["wall_s"] for p in plain) for s in systems] if plain else []
     rows: list[dict[str, object]] = []
     for n in (n for n in SIZES if str(n) in store["batched"]):
         call = median_call(store, n)
@@ -243,6 +259,12 @@ def report(store: dict[str, object], systems: list[DFTSystem]) -> None:
             "n_checked_on_batch_grid": len(batch_grid),
             "max_abs_dE_ry_on_batch_grid": max(batch_grid, default=None),
         }
+        if plain:
+            row |= {
+                "upstream_wall_s": round(sum(plain_wall[:n]), 3), "upstream_converged": sum(1 for s in systems[:n] if plain[0][s.name]["converged"]),
+                "speedup_over_upstream": round(sum(plain_wall[:n]) / call["wall_s"], 2),
+                "max_abs_dE_ry_baseline_to_upstream": max(abs(first[s.name]["energy_ry"] - plain[0][s.name]["energy_ry"]) for s in systems[:n] if first[s.name]["converged"] and plain[0][s.name]["converged"]),
+            }
         rows.append(row)
         on_grid = row["max_abs_dE_ry_on_batch_grid"]
         one_lane = row["batched_wall_s_one_lane"]
@@ -252,26 +274,43 @@ def report(store: dict[str, object], systems: list[DFTSystem]) -> None:
             + f"({row['speedup_without_baseline_startup']:.2f}x without startup)  batches {len(call['bucket_sizes'])}  "
             f"ok {call['n_converged']}/{n} (one at a time {row['baseline_converged']}/{n})  max|dE|={row['max_abs_dE_ry']:.1e} Ry"
             + ("" if on_grid is None else f", {on_grid:.1e} Ry on the batch's grid ({len(batch_grid)}/{len(both)} checked)")
+            + (f"  |  QE 7.6 {row['upstream_wall_s']:8.2f}s  {row['speedup_over_upstream']:5.2f}x  ok {row['upstream_converged']}/{n}  max|dE| to it {row['max_abs_dE_ry_baseline_to_upstream']:.1e} Ry" if plain else "")
         )
     store["scaling"] = rows
+    by_size: list[dict[str, object]] = []
+    for label, calls in store.get("by_size", {}).items():
+        lo, hi = map(int, label.split("-"))
+        base = sum(w for s, w in zip(systems, wall) if in_group(s, (lo, hi)))
+        plain_base = sum(w for s, w in zip(systems, plain_wall) if in_group(s, (lo, hi)))
+        call = sorted(calls, key=lambda c: c["wall_s"])[len(calls) // 2]
+        n = len(call["converged"])
+        by_size.append({
+            "atoms": label, "n_systems": n, "baseline_wall_s": round(base, 3), "batched_wall_s": call["wall_s"],
+            "batched_wall_s_all_runs": [c["wall_s"] for c in calls], "batched_converged": call["n_converged"], "speedup": round(base / call["wall_s"], 2),
+        } | ({"upstream_wall_s": round(plain_base, 3), "speedup_over_upstream": round(plain_base / call["wall_s"], 2)} if plain else {}))
+        print(f"atoms {label:<6s} n={n:<3d} one at a time {base / n:6.2f}s each  batched {call['wall_s'] / n:6.2f}s each  {base / call['wall_s']:5.2f}x  ok {call['n_converged']}/{n}" + (f"  |  QE 7.6 {plain_base / n:6.2f}s each  {plain_base / call['wall_s']:5.2f}x" if plain else ""))
+    store["scaling_by_size"] = by_size
     store["n_baseline_passes"] = len(passes)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=("decks", "warmup", "baseline", "batched", "same-grid", "report"))
+    ap.add_argument("mode", choices=("decks", "warmup", "baseline", "batched", "by-size", "same-grid", "report"))
+    ap.add_argument("--program", choices=tuple(BIN_DIRS), default="vyvanse", help="the pw.x that baseline mode times")
     ap.add_argument("--seed", type=int, default=SEED, help="sample seed; other seeds keep their own results file")
+    ap.add_argument("--atoms", type=int, help="draw only structures with this many atoms, into their own results file")
     ap.add_argument("--sizes", default=",".join(map(str, SIZES)), help="batch sizes to run in batched mode")
     ap.add_argument("--lanes", type=int, default=MAX_LANES, help="batches solved on the GPU at once in batched mode")
     ap.add_argument("--seconds", type=float, default=90.0, help="warmup length")
     ap.add_argument("--timeout", type=float, default=3600.0, help="pw.x time limit per structure")
     args = ap.parse_args()
 
-    systems = build_sample(seed=args.seed)
-    path = STORE if args.seed == SEED else STORE.with_name(f"{STORE.stem}_seed{args.seed}.json")
+    systems = build_sample(seed=args.seed, atoms=args.atoms)
+    variant = ("" if args.seed == SEED else f"_seed{args.seed}") + ("" if args.atoms is None else f"_{args.atoms}atoms")
+    path = STORE.with_name(f"{STORE.stem}{variant}.json")
     store: dict[str, object] = json.loads(path.read_text()) if path.is_file() else {}
     store["rules"] = {
-        "sample": f"random.Random({args.seed}).sample over the MP-20 structures the pseudopotential table covers",
+        "sample": f"random.Random({args.seed}).sample over the MP-20 structures the pseudopotential table covers" + ("" if args.atoms is None else f", {args.atoms} atoms only"),
         "pseudopotentials": PSEUDO.name, "k_spacing_per_angstrom": K_SPACING, "smearing": "cold", "degauss_ry": DEGAUSS_RY,
         "conv_thr_per_atom_ry": CONV_THR_PER_ATOM, "max_fft_growth": MAX_FFT_GROWTH, "max_band_growth": MAX_BAND_GROWTH, "max_padded_work": MAX_PADDED_WORK, "max_lanes": MAX_LANES,
     }
@@ -280,7 +319,7 @@ def main() -> None:
         path.write_text(json.dumps(store, indent=2) + "\n")
 
     if args.mode == "decks":
-        write_decks(systems, args.seed)
+        write_decks(systems, args.seed, args.atoms)
         return
     if args.mode == "warmup":
         warmup(args.seconds, systems)
@@ -291,12 +330,18 @@ def main() -> None:
         same_grid(store, systems, args.timeout, save)
     elif args.mode == "baseline":
         this_pass: dict[str, dict[str, object]] = {}
-        store.setdefault("baseline", []).append(this_pass)
+        store.setdefault("baseline" if args.program == "vyvanse" else f"baseline_{args.program}", []).append(this_pass)
         for s in systems:
-            job = run_one_process(s, BIN_DIRS["vyvanse"], SCRATCH / "baseline", args.timeout)
+            job = run_one_process(s, BIN_DIRS[args.program], SCRATCH / "baseline", args.timeout)
             this_pass[s.name] = asdict(job)
             save()
             print(f"baseline: {s.name:<32s} {job.wall_s:8.1f}s  converged {job.converged}  E={job.energy_ry}", flush=True)
+    elif args.mode == "by-size":
+        for group in ATOM_GROUPS:
+            call = time_batched([s for s in systems if in_group(s, group)], args.lanes)
+            store.setdefault("by_size", {}).setdefault(f"{group[0]}-{group[1]}", []).append(asdict(call))
+            save()
+            print(f"by-size:  atoms {group[0]}-{group[1]:<3d} {call.wall_s:8.2f}s  converged {call.n_converged}/{len(call.converged)}", flush=True)
     else:
         for n in map(int, args.sizes.split(",")):
             call = time_batched(systems[:n], args.lanes)

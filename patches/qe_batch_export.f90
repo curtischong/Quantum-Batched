@@ -4,12 +4,20 @@
 ! to a flat little-endian binary stream (`VYV2`) so the CUDA batched-B Kohn-Sham
 ! SCF & DFPT engine can pack B systems onto a single GPU with exact QE physics parity
 ! across NC, USPP/doublegrid, collinear, noncollinear+SOC, and hybrid EXX (HSE06/PBE0).
+!
+! Also builds without CUDA, into a pw.x that sets structures up on the CPU: many of those run at
+! once and leave the GPU to the engine. Above QE_EXPORT_MAX_WORK such a process leaves the starting
+! wavefunctions, nearly all of a large deck's setup, to the engine.
 
 MODULE qe_batch_export_mod
   USE, INTRINSIC :: ISO_C_BINDING, ONLY : C_INT32_T, C_DOUBLE, C_DOUBLE_COMPLEX
   IMPLICIT NONE
   PRIVATE
-  PUBLIC :: run_pwscf_export
+  PUBLIC :: run_pwscf_export, export_too_big
+
+  INTEGER, PARAMETER :: export_too_big = 3
+  !! exit status of a deck above QE_EXPORT_MAX_WORK whose start the engine cannot draw:
+  !! nothing was initialized or written
 
 CONTAINS
 
@@ -53,6 +61,7 @@ CONTAINS
     USE vloc_mod,             ONLY : init_tab_vloc, vloc_of_g
     USE vlocal,               ONLY : strf, vloc
     USE scf,                  ONLY : rho, rho_core, rhog_core, vltot, vrs
+    USE starting_scf,         ONLY : starting_wfc
     USE wavefunctions,        ONLY : evc
     USE control_flags,        ONLY : tr2, mixing_beta, niter, nmix, gamma_only, use_gpu, &
                                      llondon, ldftd3, lxdm, ts_vdw, mbd_vdw, sic, scissor
@@ -69,9 +78,11 @@ CONTAINS
                                      exxdiv, grid_factor, x_gamma_extrapolation, &
                                      use_regularization, yukawa, erfc_scrlen, erf_scrlen, &
                                      gau_scrlen, exx_divergence, exx_set_symm
+#if defined(__CUDA)
     USE qe_gpu_accel_mod,     ONLY : qe_accel_init_env, qe_accel_evc_cache, qe_mc_pbe_enabled, &
                                      qe_opencore_4f_enabled
-    USE qe_gpu_wrappers,      ONLY : init_us_2_sp_acc, qe_call_evc_cache_get
+    USE qe_gpu_wrappers,      ONLY : qe_call_evc_cache_get
+#endif
 
     IMPLICIT NONE
 
@@ -84,7 +95,7 @@ CONTAINS
     REAL(C_DOUBLE)     :: hdr_d(36)
     INTEGER(C_INT32_T) :: us_hdr(8), exx_hdr_i(8), dfpt_hdr_i(16)
     REAL(C_DOUBLE)     :: exx_hdr_d(8)
-    INTEGER :: u, ik, nt, isym, ios, cache_ok, ig, ih, jh, ijh, iq, ir, ierr_tab
+    INTEGER :: u, ik, nt, na, isym, ios, cache_ok, ig, ih, jh, ijh, iq, ir, ierr_tab
     INTEGER :: mx_lpl, nqxq, nb_tri, nh_tri, ap_n1, nqx_dfpt, nqx_rhc_exp, has_nlcc
     INTEGER(C_INT32_T) :: i32_tmp
     REAL(DP) :: ewld_val, exx_frac, exx_div_val, qmax_dfpt, qq_val, rr_val, v0_sr
@@ -97,8 +108,14 @@ CONTAINS
     REAL(C_DOUBLE), ALLOCATABLE :: qgrid_dfpt(:), q2grid_dfpt(:), tab_beta_exp(:,:,:)
     REAL(C_DOUBLE), ALLOCATABLE :: tab_vloc_exp(:,:), vloc_tmp(:), tab_rhc_exp(:,:), aux_r(:), dpqq_exp(:,:,:,:)
     COMPLEX(C_DOUBLE_COMPLEX), ALLOCATABLE :: vkb_sp_tmp(:,:,:), evc_h(:,:), qgm0(:,:,:)
-    LOGICAL :: is_hyb, gga_sign
+    LOGICAL :: is_hyb, gga_sign, engine_start
     LOGICAL :: unsupported(15)
+    CHARACTER(LEN=32) :: max_work_env
+    REAL(DP) :: max_work
+#if ! defined(__CUDA)
+    ! inputs only the GPU build reads: a deck that sets them never reaches this build's export
+    LOGICAL, PARAMETER :: qe_mc_pbe_enabled = .FALSE., qe_opencore_4f_enabled = .FALSE.
+#endif
 
     exit_status = 0
 
@@ -106,16 +123,41 @@ CONTAINS
     CALL iosys()
     CALL check_stop_init()
     CALL setup()
-    CALL qmmm_update_positions()
-    CALL init_run()
 
     is_hyb = xclib_dft_is('hybrid')
+
+    ! Initial wavefunctions cost about one FFT pair per k-point, band and grid point
+    engine_start = .FALSE.
+    CALL GET_ENVIRONMENT_VARIABLE( 'QE_EXPORT_MAX_WORK', max_work_env, STATUS=ios )
+    IF ( ios == 0 ) THEN
+       READ( max_work_env, * ) max_work
+       engine_start = DBLE(nks) * nbnd * 0.258_DP * omega * ecutwfc**1.5_DP > max_work
+       IF ( engine_start .AND. ( is_hyb .OR. gamma_only ) ) THEN
+          exit_status = export_too_big
+          RETURN
+       END IF
+    END IF
+    IF ( engine_start ) starting_wfc = 'engine'
+    CALL qmmm_update_positions()
+    CALL init_run()
 
     ewld_val = ewald( alat, nat, nsp, ityp, zv, at, bg, tau, &
                       omega, g, gg, ngm, gcutm, gstart, gamma_only, strf )
 
     !$acc update self( deeq_nc ) IF_PRESENT
     !$acc update self( deeq ) IF_PRESENT
+    ! newd fills each atom's block only up to its own projector count and the CPU build leaves the rest
+    ! unset; a batch that mixes structures pads atoms to a common count and reads the rest as zero
+    DO na = 1, nat
+       ih = nh(ityp(na))
+       IF ( noncolin ) THEN
+          deeq_nc(ih+1:nhm, :, na, :) = (0.0_DP, 0.0_DP)
+          deeq_nc(:, ih+1:nhm, na, :) = (0.0_DP, 0.0_DP)
+       ELSE
+          deeq(ih+1:nhm, :, na, :) = 0.0_DP
+          deeq(:, ih+1:nhm, na, :) = 0.0_DP
+       END IF
+    END DO
 
     hdr_i = 0
     hdr_i(1)  = INT(Z'56595631', C_INT32_T)  ! 'VYV1' magic
@@ -196,6 +238,7 @@ CONTAINS
     hdr_d(13:21) = RESHAPE( at(1:3, 1:3), (/ 9 /) )
     hdr_d(22:30) = RESHAPE( bg(1:3, 1:3), (/ 9 /) )
     IF ( gga_sign ) hdr_d(31:33) = ux(1:3)
+    IF ( engine_start ) hdr_d(34) = 1.0_C_DOUBLE  ! no starting wavefunctions in this file
 
     ALLOCATE( ityp32(nat), nh32(nsp), ofs32(nat), nlcc32(nsp) )
     ityp32 = ityp(1:nat) - 1
@@ -367,7 +410,7 @@ CONTAINS
              !$acc kernels
              vkb_sp_tmp = (0.0_DP, 0.0_DP)
              !$acc end kernels
-             CALL init_us_2_sp_acc( ngk(ik), npwx, igk_k(1, ik), xk(1, ik), tpiba, g, vkb_sp_tmp )
+             CALL species_vkb( ngk(ik), npwx, igk_k(1, ik), xk(1, ik), tpiba, g, vkb_sp_tmp )
              !$acc update self( vkb_sp_tmp )
              WRITE(u) vkb_sp_tmp
           END DO
@@ -375,29 +418,35 @@ CONTAINS
           DEALLOCATE( vkb_sp_tmp )
        END IF
 
-       ! Export initial wavefunctions evc(npwx*npol, nbnd, nks)
-       ALLOCATE( evc_h(npwx * npol, nbnd) )
-       CALL qe_accel_init_env()
-       DO ik = 1, nks
-          IF ( nks == 1 ) THEN
-             !$acc update self( evc ) IF_PRESENT
-             evc_h = evc
-          ELSE
-             cache_ok = 0
-             IF ( qe_accel_evc_cache .AND. use_gpu ) THEN
-                CALL qe_call_evc_cache_get( ik, evc, cache_ok )
-                IF ( cache_ok /= 0 ) THEN
-                   !$acc update self( evc ) IF_PRESENT
-                   evc_h = evc
+       ! Export initial wavefunctions evc(npwx*npol, nbnd, nks), unless the engine draws them
+       IF ( .NOT. engine_start ) THEN
+          ALLOCATE( evc_h(npwx * npol, nbnd) )
+#if defined(__CUDA)
+          CALL qe_accel_init_env()
+#endif
+          DO ik = 1, nks
+             IF ( nks == 1 ) THEN
+                !$acc update self( evc ) IF_PRESENT
+                evc_h = evc
+             ELSE
+                cache_ok = 0
+#if defined(__CUDA)
+                IF ( qe_accel_evc_cache .AND. use_gpu ) THEN
+                   CALL qe_call_evc_cache_get( ik, evc, cache_ok )
+                   IF ( cache_ok /= 0 ) THEN
+                      !$acc update self( evc ) IF_PRESENT
+                      evc_h = evc
+                   END IF
+                END IF
+#endif
+                IF ( cache_ok == 0 ) THEN
+                   CALL get_buffer( evc_h, nwordwfc, iunwfc, ik )
                 END IF
              END IF
-             IF ( cache_ok == 0 ) THEN
-                CALL get_buffer( evc_h, nwordwfc, iunwfc, ik )
-             END IF
-          END IF
-          WRITE(u) evc_h
-       END DO
-       DEALLOCATE( evc_h )
+             WRITE(u) evc_h
+          END DO
+          DEALLOCATE( evc_h )
+       END IF
 
        ! Export symmetry operations
        IF ( nsym > 1 ) THEN
@@ -607,5 +656,64 @@ CONTAINS
     DEALLOCATE( igtongl32, mill32, ngk32, isk32, igk32 )
 
   END SUBROUTINE run_pwscf_export
+
+  ! Beta projectors of every species at k+G, without the structure factor of any atom
+  SUBROUTINE species_vkb( npw_, npwx, igk_, q_, tpiba, g, vkb_sp_ )
+    USE kinds,      ONLY : DP
+    USE uspp,       ONLY : nhtol, nhtolm, indv
+    USE uspp_param, ONLY : lmaxkb, nbetam, nhm, nh, nsp
+    USE beta_mod,   ONLY : interp_beta
+    USE cell_base,  ONLY : omega
+    INTEGER, INTENT(IN) :: npw_, npwx
+    INTEGER, INTENT(IN) :: igk_(npw_)
+    REAL(DP), INTENT(IN) :: q_(3), tpiba
+    REAL(DP), INTENT(IN) :: g(3, *)
+    COMPLEX(DP), INTENT(OUT) :: vkb_sp_(npwx, nhm, nsp)
+
+    INTEGER :: ig, lm, nt, nb, ih, nhnt, iv_d
+    REAL(DP) :: q1, q2, q3
+    COMPLEX(DP) :: pref
+    REAL(DP), ALLOCATABLE :: gk(:,:), qg(:), ylm(:,:), vq(:,:)
+
+    IF (lmaxkb < 0) RETURN
+    ALLOCATE( gk(3, npw_), qg(npw_), vq(npw_, nbetam), ylm(npw_, (lmaxkb+1)**2) )
+    q1 = q_(1); q2 = q_(2); q3 = q_(3)
+
+    !$acc data create(qg, gk, ylm, vq) &
+    !$acc      present(g, igk_, vkb_sp_) &
+    !$acc      copyin(nhtol, nhtolm, indv)
+    !$acc parallel loop
+    DO ig = 1, npw_
+       iv_d = igk_(ig)
+       gk(1, ig) = q1 + g(1, iv_d)
+       gk(2, ig) = q2 + g(2, iv_d)
+       gk(3, ig) = q3 + g(3, iv_d)
+       qg(ig) = gk(1, ig)*gk(1, ig) + gk(2, ig)*gk(2, ig) + gk(3, ig)*gk(3, ig)
+    END DO
+
+    CALL ylmr2( (lmaxkb+1)**2, npw_, gk, qg, ylm )
+
+    !$acc parallel loop
+    DO ig = 1, npw_
+       qg(ig) = SQRT(qg(ig)) * tpiba
+    END DO
+
+    DO nt = 1, nsp
+       CALL interp_beta( nt, npw_, qg, omega, vq )
+       nhnt = nh(nt)
+       !$acc parallel loop collapse(2)
+       DO ih = 1, nhnt
+          DO ig = 1, npw_
+             nb = indv(ih, nt)
+             lm = nhtolm(ih, nt)
+             pref = (0.0_dp, -1.0_dp) ** nhtol(ih, nt)
+             vkb_sp_(ig, ih, nt) = ylm(ig, lm) * vq(ig, nb) * pref
+          END DO
+       END DO
+    END DO
+    !$acc end data
+
+    DEALLOCATE( gk, qg, vq, ylm )
+  END SUBROUTINE species_vkb
 
 END MODULE qe_batch_export_mod
