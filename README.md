@@ -4,7 +4,7 @@
 
 [![License: GPL v2+](https://img.shields.io/badge/License-GPL%20v2%2B-blue.svg)](./LICENSE)
 
-Quantum Batched adds a batched SCF engine ([`vyvanse_sim/`](./vyvanse_sim)) to Quantum-VYVANSE. On 64 random [Materials Project](https://materialsproject.org) structures it is **3.4× as fast** as Quantum-VYVANSE and **5.3× as fast** as Quantum ESPRESSO 7.6 on the same GPU.
+Quantum Batched adds a batched SCF engine ([`vyvanse_sim/`](./vyvanse_sim)) to Quantum-VYVANSE. On 64 random 20-atom [Materials Project](https://materialsproject.org) structures it is **2.6× as fast** as Quantum-VYVANSE and **4.9× as fast** as Quantum ESPRESSO 7.6 on the same GPU.
 
 ## Credit
 
@@ -14,31 +14,19 @@ Quantum-VYVANSE is a `GPL-2.0-or-later` GPU-accelerated extension of [Quantum ES
 
 ## Benchmark
 
-A random sample of [MP-20](https://github.com/txie-93/cdvae/tree/main/data/mp_20) (Materials Project structures with up to 20 atoms), run with [PBE](https://doi.org/10.1103/PhysRevLett.77.3865) on one NVIDIA H200 after a warmup. A batch of N is the first N structures of the sample. Quantum ESPRESSO is the unmodified 7.6 release built with its own GPU support; it and Quantum-VYVANSE run one structure per process.
+A random sample of the 20-atom structures in [MP-20](https://github.com/txie-93/cdvae/tree/main/data/mp_20) (Materials Project structures with up to 20 atoms), run with [PBE](https://doi.org/10.1103/PhysRevLett.77.3865) on one NVIDIA H200 after a warmup. A batch of N is the first N structures of the sample. Quantum ESPRESSO is the unmodified 7.6 release built with its own GPU support; it and Quantum-VYVANSE run one structure per process.
 
 | Structures | Quantum ESPRESSO | Quantum-VYVANSE | Quantum Batched | Over Quantum ESPRESSO | Over Quantum-VYVANSE | Max \|ΔE\| |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1 | 8.5 s | 7.0 s | 2.5 s | 3.40× | 2.78× | 4.0×10⁻⁹ Ry |
-| 2 | 62.4 s | 40.4 s | 15.6 s | 4.00× | 2.59× | 4.0×10⁻⁹ Ry |
-| 4 | 115.4 s | 76.6 s | 22.7 s | 5.09× | 3.38× | 2.5×10⁻⁸ Ry |
-| 8 | 229.1 s | 143.8 s | 39.2 s | 5.85× | 3.67× | 2.5×10⁻⁸ Ry |
-| 16 | 595.5 s | 415.3 s | 136.1 s | 4.37× | 3.05× | 2.6×10⁻⁸ Ry |
-| 32 | 1,229.0 s | 777.5 s | 222.6 s | 5.52× | 3.49× | 2.5×10⁻⁸ Ry |
-| 64 | 2,448.4 s | 1,594.8 s | 461.7 s | 5.30× | 3.45× | 2.5×10⁻⁸ Ry |
+| 1 | 16.7 s | 12.0 s | 6.7 s | 2.51× | 1.80× | 7.1×10⁻¹⁰ Ry |
+| 2 | 59.1 s | 40.6 s | 14.0 s | 4.23× | 2.90× | 2.2×10⁻⁹ Ry |
+| 4 | 157.8 s | 97.3 s | 33.8 s | 4.67× | 2.88× | 3.2×10⁻⁹ Ry |
+| 8 | 266.4 s | 164.9 s | 55.6 s | 4.79× | 2.96× | 5.2×10⁻⁹ Ry |
+| 16 | 604.3 s | 344.2 s | 111.4 s | 5.42× | 3.09× | 5.3×10⁻⁹ Ry |
+| 32 | 1,708.7 s | 993.2 s | 381.0 s | 4.49× | 2.61× | 6.8×10⁻⁹ Ry |
+| 64 | 3,673.1 s | 1,982.7 s | 756.8 s | 4.85× | 2.62× | 1.0×10⁻⁷ Ry |
 
-All 64 converge in all three codes. ΔE is against Quantum-VYVANSE on the same FFT grid. Settings and per-structure results are in [`results/vyvanse_mp20_scaling.json`](./results/vyvanse_mp20_scaling.json).
-
-The same 64 structures by size, each group timed as its own batch:
-
-| Atoms | Structures | Quantum ESPRESSO, each | Quantum-VYVANSE, each | Quantum Batched, each | Over Quantum ESPRESSO | Over Quantum-VYVANSE |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1–4 | 9 | 21.5 s | 14.7 s | 2.5 s | 8.7× | 6.0× |
-| 5–8 | 11 | 20.6 s | 15.7 s | 3.4 s | 6.1× | 4.6× |
-| 9–12 | 18 | 40.7 s | 28.8 s | 9.4 s | 4.3× | 3.1× |
-| 13–16 | 14 | 45.8 s | 25.7 s | 7.5 s | 6.1× | 3.4× |
-| 17–20 | 12 | 54.6 s | 34.2 s | 11.8 s | 4.6× | 2.9× |
-
-On a second sample of 64 structures that all have 20 atoms, the largest MP-20 holds, it is 2.6× as fast as Quantum-VYVANSE and 4.9× as fast as Quantum ESPRESSO ([`results/vyvanse_mp20_scaling_20atoms.json`](./results/vyvanse_mp20_scaling_20atoms.json)).
+All 64 converge in all three codes. ΔE is against Quantum-VYVANSE on the same FFT grid. Settings and per-structure results are in [`results/vyvanse_mp20_scaling_20atoms.json`](./results/vyvanse_mp20_scaling_20atoms.json).
 
 To reproduce:
 
@@ -49,8 +37,8 @@ To reproduce:
 ./scripts/build_tensor_batcher.sh
 ./scripts/fetch_pseudodojo.sh
 
-for mode in decks warmup baseline "baseline --program upstream" batched by-size same-grid report; do
-    uv run scripts/benchmark_mp20.py $mode
+for mode in decks warmup baseline "baseline --program upstream" batched same-grid report; do
+    uv run scripts/benchmark_mp20.py $mode --atoms 20
 done
 ```
 
